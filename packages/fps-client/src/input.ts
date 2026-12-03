@@ -9,6 +9,33 @@ import { inputSeen, installTouchMode, onTouchMode, touchMode } from './touch/mod
 /** What a spectator's presses ask for: the next or previous player, or the other view. */
 export type SpectateInput = 'next' | 'prev' | 'view';
 
+/**
+ * A scripted browser (navigator.webdriver) gets a pointer lock that stays inside the page. A real one in a headless
+ * Chrome or Edge on Windows confines the PC's own mouse to an invisible box the size of the page until that browser
+ * closes, and with raw input feeds the PC's mouse into the scripted match. This one answers as headless Chrome's does
+ * (the promise, then a pointerlockchange per request) and moves nothing. A script that already replaced
+ * pointerLockElement or requestPointerLock keeps its own (perf.mjs and chaos.mjs fake the lock, smoke.mjs counts the
+ * requests), and so does a second InputController, which finds this one in place.
+ */
+function fakeScriptedPointerLock(): void {
+  if (typeof Document === 'undefined' || !navigator.webdriver) return;
+  const native = (f: unknown) => typeof f === 'function' && /\[native code\]\s*\}\s*$/.test(Function.prototype.toString.call(f));
+  if (!native(Object.getOwnPropertyDescriptor(Document.prototype, 'pointerLockElement')?.get) || !native(Element.prototype.requestPointerLock)) return;
+  let held: Element | null = null;
+  const changed = () => document.dispatchEvent(new Event('pointerlockchange'));
+  Object.defineProperty(Document.prototype, 'pointerLockElement', { configurable: true, get: () => held });
+  Element.prototype.requestPointerLock = function (this: Element) {
+    held = this;
+    setTimeout(changed);
+    return Promise.resolve();
+  };
+  Document.prototype.exitPointerLock = function () {
+    if (!held) return;
+    held = null;
+    setTimeout(changed);
+  };
+}
+
 /** Mouse-wheel steps closer together than this (ms) count as one switch. */
 const WHEEL_MS = 180;
 /** Holding the ping key this long (ms) opens the ping wheel; a shorter press is a tap. */
@@ -153,6 +180,7 @@ export class InputController {
   constructor(element: HTMLElement, settings: Settings) {
     this.#element = element;
     this.#settings = settings;
+    fakeScriptedPointerLock();
     const on = <K extends keyof DocumentEventMap>(target: EventTarget, type: K, fn: (e: DocumentEventMap[K]) => void) => {
       target.addEventListener(type, fn as EventListener);
       this.#listeners.push([target, type, fn as EventListener]);
