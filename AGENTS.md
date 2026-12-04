@@ -5,9 +5,8 @@ The owner isn't around to review or click anything, so work runs unattended and 
 - After each change, commit and push directly on `main` in this checkout. Every commit gets the next version tag, `vX.Y.Z` above the highest existing one (`git tag --sort=-v:refname | head -1`), and is pushed with its tag right away; never leave commits unpushed. Don't create branches, worktrees or pull requests, and don't give subagents worktree isolation. Tell every subagent the same.
 - Other sessions may share this checkout: stage only your own files, by path.
 - If a push is rejected, run `git pull --rebase origin main`, fix any conflicts, run the tests again and push.
-- Don't stop to ask for approval or a choice. Make the call that the spec and the glossary support best, write it in the ticket's `## Comments`, and keep going.
-- When a ticket is done, set its `Status:` to `resolved`, add a `Release:` line, then commit, tag, push and start the next unblocked ticket. Keep going until every ticket in the arc is resolved.
-- Stop early only when something outside the repo blocks you, such as the home server being unreachable or Tailscale asking for an approval link. Write the blocker in the ticket, carry on with any other unblocked tickets, and report it at the end.
+- Make the call that the spec and the glossary support best and write it in the ticket's `## Comments`.
+- When a ticket is done, set its `Status:` to `resolved`, add a `Release:` line, then commit, tag and push.
 
 ## Working in the code
 
