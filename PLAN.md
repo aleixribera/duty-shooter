@@ -1,6 +1,6 @@
 # Plan
 
-The order of work for duty-shooter. Written by the director chat; the loop's passes read it and build from the top. The vision is `.scratch/next-level/spec.md` and wins over this file: its six objectives (2026-11-13) are what every item serves.
+The order of work for duty-shooter. Written by Main; the loop's passes read it and build from the top. The vision is `.scratch/next-level/spec.md` and wins over this file: its six objectives (2026-11-13) are what every item serves.
 
 Decided with Aleix on 2026-11-13:
 - The countdown idea lands in play; it stays.
