@@ -1,13 +1,3 @@
-## Working alone on main
-
-The owner isn't around to review or click anything, so work runs unattended and straight on main:
-
-- After each change, commit and push directly on `main` in this checkout. Every commit gets the next version tag, `vX.Y.Z` above the highest existing one (`git tag --sort=-v:refname | head -1`), and is pushed with its tag right away; never leave commits unpushed. Don't create branches, worktrees or pull requests, and don't give subagents worktree isolation. Tell every subagent the same.
-- Other sessions may share this checkout: stage only your own files, by path.
-- If a push is rejected, run `git pull --rebase origin main`, fix any conflicts, run the tests again and push.
-- Make the call that the spec and the glossary support best and write it in the ticket's `## Comments`.
-- When a ticket is done, set its `Status:` to `resolved`, add a `Release:` line, then commit, tag and push.
-
 ## Working in the code
 
 Before adding a map, mode or weapon, writing a test, or crossing a package boundary, read `docs/agents/codebase.md`: import rules and the tests that hold them, what each addition touches, where tests are slow, and releases.
