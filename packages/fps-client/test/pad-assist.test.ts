@@ -20,7 +20,7 @@ function page(): void {
 /** A standard-mapping pad, the look stick pushed right by `look`; `actuator` its motors, if it has any. */
 function controller(look: number, actuator?: Actuator): Gamepad {
   const buttons = Array.from({ length: 18 }, () => ({ pressed: false, touched: false, value: 0 }));
-  return { id: 'test pad', connected: true, buttons, axes: [0, 0, look, 0], vibrationActuator: actuator } as unknown as Gamepad;
+  return { id: 'test pad', mapping: 'standard', connected: true, buttons, axes: [0, 0, look, 0], vibrationActuator: actuator } as unknown as Gamepad;
 }
 
 beforeEach(() => {

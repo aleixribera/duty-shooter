@@ -118,11 +118,23 @@ let activeIndex: number | null = null;
 const lastPressed = new Map<number, readonly boolean[]>();
 /** Whether each pad's sticks were pushed at the last look, by `Gamepad.index`: a push counts as use when it starts. */
 const lastPushed = new Map<number, boolean>();
+/**
+ * Which of a non-standard pad's stick axes have been seen near the centre, by `Gamepad.index`. Until one has, it
+ * reads as resting. Laptops hand the page devices that are no controller (a motion sensor, a raw HID device) whose
+ * axes rest at -1: read as sticks, they walked the player forward and left without a key held, so W seemed to be
+ * the only key that worked, and moved menu focus off the name field every few frames.
+ */
+const centred = new Map<number, boolean[]>();
+
+/** The fewest buttons a controller has: a motion sensor or a laptop's hotkey device has none or one or two. */
+const MIN_BUTTONS = 4;
+/** How near the centre a stick axis must come before a non-standard pad's axis is read. */
+const CENTRE = 0.25;
 
 function connectedPads(): Gamepad[] {
   const pads = typeof navigator !== 'undefined' && navigator.getGamepads ? navigator.getGamepads() : [];
   const out: Gamepad[] = [];
-  for (const pad of pads) if (pad && pad.connected) out.push(pad);
+  for (const pad of pads) if (pad && pad.connected && pad.buttons.length >= MIN_BUTTONS) out.push(pad);
   // A pad without the standard layout (a raw driver's, its triggers resting at -1) only where no standard one is.
   const standard = out.filter((p) => p.mapping === 'standard');
   return standard.length ? standard : out;
@@ -132,10 +144,28 @@ function buttonsOf(pad: Gamepad): boolean[] {
   return pad.buttons.map((b, i) => (i === PAD.l2 || i === PAD.r2 ? b.value > TRIGGER_THRESHOLD || b.pressed : b.pressed));
 }
 
+/**
+ * The pad's four stick axes, each in [-1, 1]. A standard pad's sticks rest at the centre by the spec; another pad's
+ * axis reads 0 until it has once come near the centre (see `centred`), so an axis resting at an end is no push.
+ */
+function sticksOf(pad: Gamepad): number[] {
+  const raw = [0, 1, 2, 3].map((i) => {
+    const v = pad.axes[i] ?? 0;
+    return Number.isFinite(v) ? Math.max(-1, Math.min(1, v)) : 0;
+  });
+  if (pad.mapping === 'standard') return raw;
+  const seen = centred.get(pad.index) ?? [false, false, false, false];
+  centred.set(pad.index, seen);
+  return raw.map((v, i) => {
+    if (Math.abs(v) < CENTRE) seen[i] = true;
+    return seen[i] ? v : 0;
+  });
+}
+
 /** Whether `pad` was used since the last look: a new press or a stick pushed past the drift. */
 function used(pad: Gamepad, pressed: readonly boolean[]): boolean {
   const was = lastPressed.get(pad.index) ?? [];
-  const pushed = pad.axes.slice(0, 4).some((v) => Number.isFinite(v) && Math.abs(v) > ACTIVE_STICK);
+  const pushed = sticksOf(pad).some((v) => Math.abs(v) > ACTIVE_STICK);
   const pushedBefore = lastPushed.get(pad.index) ?? false;
   lastPushed.set(pad.index, pushed);
   return pressed.some((p, i) => p && !was[i]) || (pushed && !pushedBefore);
@@ -147,6 +177,7 @@ function activePad(): Gamepad | null {
   if (!pads.length) {
     activeIndex = null;
     lastPressed.clear();
+    centred.clear();
     return null;
   }
   let current = pads.find((p) => p.index === activeIndex) ?? null;
@@ -161,6 +192,7 @@ function activePad(): Gamepad | null {
   }
   for (const index of lastPressed.keys()) if (!pads.some((p) => p.index === index)) lastPressed.delete(index);
   for (const index of lastPushed.keys()) if (!pads.some((p) => p.index === index)) lastPushed.delete(index);
+  for (const index of centred.keys()) if (!pads.some((p) => p.index === index)) centred.delete(index);
   if (other && !currentUsed) current = other;
   current ??= pads[0]!;
   activeIndex = current.index;
@@ -193,11 +225,8 @@ export function readPad(): PadReading | null {
   if (!readable()) return null;
   const pad = activePad();
   if (!pad) return null;
-  const axis = (i: number) => {
-    const v = pad.axes[i] ?? 0;
-    return Number.isFinite(v) ? Math.max(-1, Math.min(1, v)) : 0;
-  };
-  return { id: pad.id, pressed: buttonsOf(pad), leftStick: [axis(0), axis(1)], rightStick: [axis(2), axis(3)] };
+  const [lx = 0, ly = 0, rx = 0, ry = 0] = sticksOf(pad);
+  return { id: pad.id, pressed: buttonsOf(pad), leftStick: [lx, ly], rightStick: [rx, ry] };
 }
 
 /** The rumble motors of the pad in use, or null (none connected, none that rumbles, or the page not in focus). */

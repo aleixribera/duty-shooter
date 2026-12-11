@@ -299,6 +299,15 @@ async function startGame(canvas: HTMLCanvasElement, status: HTMLElement, forceWe
     // count) the browser holds audio back until the next one.
     void sound.unlock();
     if (!game.input.padMode) await game.input.lock();
+    // A lobby that came up while the lock was asked for (an online join lands there, often before the lock is
+    // granted, and the Firefox tip holds the request back) has the screen: the pointer goes back, or it vanished
+    // over the lobby and Start could not be clicked.
+    if (lobbyPage.open || royalePage.open || botLobbyOpen) {
+      game.input.unlock();
+      // The join's own screens go; one the player opened over the lobby (Settings, Loadout) stays.
+      if (menu.open && (menu.screen === 'connecting' || menu.screen === 'pause' || menu.screen === 'tip')) menu.hide();
+      return;
+    }
     if (game.input.locked) {
       menu.hide();
       game.paused = false;
@@ -322,7 +331,8 @@ async function startGame(canvas: HTMLCanvasElement, status: HTMLElement, forceWe
     menu.practice = practice;
     driver = next;
     game.setDriver(next);
-    if (engine!.isFirefox() && !settings.firefoxTipShown) menu.tip(() => void enter());
+    // The tip is about Windows mouse acceleration: elsewhere it only stands between the player and the match.
+    if (engine!.isFirefox() && /Windows/.test(navigator.userAgent) && !settings.firefoxTipShown) menu.tip(() => void enter());
     else void enter();
   };
 

@@ -16,7 +16,7 @@ function page(): void {
 /** A standard-mapping controller: the buttons held, and the left stick's forward push (0 to 1). */
 function controller(held: readonly number[], forward: number): Gamepad {
   const buttons = Array.from({ length: 18 }, (_, i) => ({ pressed: held.includes(i), touched: held.includes(i), value: held.includes(i) ? 1 : 0 }));
-  return { id: 'test pad', connected: true, buttons, axes: [0, -forward, 0, 0] } as unknown as Gamepad;
+  return { id: 'test pad', mapping: 'standard', connected: true, buttons, axes: [0, -forward, 0, 0] } as unknown as Gamepad;
 }
 
 /** An input controller in play, without pointer lock, and a tick clock for its usercmds. */

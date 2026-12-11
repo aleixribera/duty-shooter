@@ -4,7 +4,7 @@ import { PAD, PAD_KEPT_IN_PLAY, PAD_LAYOUTS, PadMenuReader, padActuator, readPad
 /** A DualShock 4 with R2 (fire) held and the left stick pushed: someone using it. */
 function busyPad(): Gamepad {
   const buttons = Array.from({ length: 18 }, (_, i) => ({ pressed: i === PAD.r2, touched: i === PAD.r2, value: i === PAD.r2 ? 1 : 0 }));
-  return { id: 'Wireless Controller (STANDARD GAMEPAD Vendor: 054c Product: 09cc)', connected: true, buttons, axes: [-1, 0.57, 0, 0] } as unknown as Gamepad;
+  return { id: 'Wireless Controller (STANDARD GAMEPAD Vendor: 054c Product: 09cc)', mapping: 'standard', connected: true, buttons, axes: [-1, 0.57, 0, 0] } as unknown as Gamepad;
 }
 
 function page(focused: boolean, hidden = false): void {
@@ -129,6 +129,25 @@ describe('more than one pad', () => {
     expect(readPad()?.id).toBe(DS4);
     connect(raw);
     expect(readPad()?.id).toBe('raw');
+  });
+
+  // Laptops hand the page devices that are no controller: a motion sensor with no buttons, a raw HID device whose
+  // axes rest at -1. Read as sticks they walked the player forward-left (only W seemed to work) and moved menu focus.
+  it('ignores a device with almost no buttons, such as a laptop motion sensor', () => {
+    const sensor = { id: 'ST LIS3LV02DL Accelerometer', index: 0, connected: true, mapping: '', buttons: [], axes: [-1, -1, 0.3] } as unknown as Gamepad;
+    connect(sensor);
+    expect(readPad()).toBeNull();
+  });
+
+  it('reads a non-standard pad\'s stick axis only once it has rested at the centre', () => {
+    connect(padAt(3, 'raw', [], [-1, -1, -1, -1]));
+    expect(readPad()?.leftStick).toEqual([0, 0]);
+    expect(new PadMenuReader().read(readPad()!, 0, [])).toEqual([]);
+    connect(padAt(3, 'raw', [], [0, 0, -1, -1]));
+    readPad();
+    connect(padAt(3, 'raw', [], [0.9, 0, -1, -1]));
+    expect(readPad()?.leftStick).toEqual([0.9, 0]);
+    expect(readPad()?.rightStick).toEqual([0, 0]);
   });
 
   it('moves to a pad still connected when the one in use goes', () => {
