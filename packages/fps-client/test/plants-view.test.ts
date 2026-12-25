@@ -54,6 +54,15 @@ describe('plants view', () => {
     expect(k.near.mesh.count).toBe(5);
   });
 
+  it('reports refill urgency: Infinity before first fill or zoom change, 0 inside threshold, >= 1 past it', () => {
+    const k = view(bushes(row(30, 10)));
+    expect(k.urgency(0, 0, 0, 1)).toBe(Infinity);
+    k.follow(0, 0, 0, 1);
+    expect(k.urgency(1, 0, 0, 1)).toBe(0);
+    expect(k.urgency(0, 0, 0, 2)).toBe(Infinity);
+    expect(k.urgency(50, 0, 0, 1)).toBeGreaterThanOrEqual(1);
+  });
+
   it('uploads only the slots in use', () => {
     const k = view(bushes(row(30, 10)));
     k.fill(0, 0, 0);

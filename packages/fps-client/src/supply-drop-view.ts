@@ -1,6 +1,7 @@
 import type { BattleRoyaleState, Vec3 } from '@duty-shooter/fps-core';
-import { CanvasTexture, DoubleSide, Group, Mesh, MeshBasicNodeMaterial, MeshStandardNodeMaterial, PlaneGeometry, RepeatWrapping, SRGBColorSpace, type Camera, type MeshStandardMaterial, type Object3D, type Scene } from 'three/webgpu';
+import { DataTexture, DoubleSide, Group, Mesh, MeshBasicNodeMaterial, MeshStandardNodeMaterial, PlaneGeometry, RepeatWrapping, SRGBColorSpace, type Camera, type MeshStandardMaterial, type Object3D, type Scene } from 'three/webgpu';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { canvasToDataTexture, makeCpuCanvas } from './canvas-texture';
 import { dropPose } from './ui/supply-drop';
 import { disposeAuthored } from './viewmodel/authored-m4a1';
 
@@ -24,55 +25,53 @@ export function nodeMaterial(m: MeshStandardMaterial): MeshStandardNodeMaterial 
 }
 
 /** A soft red plume, thick at the flare and thinning up the column, with billows the scroll carries upward. */
-function smokeTexture(): CanvasTexture {
+function smokeTexture(): DataTexture {
   const w = 64;
   const h = 512;
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d') as CanvasRenderingContext2D;
-  // Billows: overlapping soft puffs, wrapped top to bottom so the scroll never shows a seam.
-  let seed = 7;
-  const random = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  for (let i = 0; i < 70; i++) {
-    const y = random() * h;
-    const r = 14 + random() * 22;
-    const x = w / 2 + (random() - 0.5) * 18;
-    for (const dy of [-h, 0, h]) {
-      const g = ctx.createRadialGradient(x, y + dy, 0, x, y + dy, r);
-      g.addColorStop(0, 'rgba(235,70,52,0.42)');
-      g.addColorStop(1, 'rgba(235,70,52,0)');
-      ctx.fillStyle = g;
-      ctx.fillRect(x - r, y + dy - r, r * 2, r * 2);
+  const { canvas, ctx } = makeCpuCanvas(w, h);
+  if (ctx) {
+    // Billows: overlapping soft puffs, wrapped top to bottom so the scroll never shows a seam.
+    let seed = 7;
+    const random = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    for (let i = 0; i < 70; i++) {
+      const y = random() * h;
+      const r = 14 + random() * 22;
+      const x = w / 2 + (random() - 0.5) * 18;
+      for (const dy of [-h, 0, h]) {
+        const g = ctx.createRadialGradient(x, y + dy, 0, x, y + dy, r);
+        g.addColorStop(0, 'rgba(235,70,52,0.42)');
+        g.addColorStop(1, 'rgba(235,70,52,0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(x - r, y + dy - r, r * 2, r * 2);
+      }
     }
   }
-  const texture = new CanvasTexture(canvas);
+  const texture = canvasToDataTexture(canvas);
   texture.colorSpace = SRGBColorSpace;
   texture.wrapS = texture.wrapT = RepeatWrapping;
   return texture;
 }
 
 /** The fade up the column: full at the flare, gone at the top. */
-function columnTexture(): CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 32;
-  canvas.height = 256;
-  const ctx = canvas.getContext('2d') as CanvasRenderingContext2D;
-  const g = ctx.createLinearGradient(0, 256, 0, 0);
-  g.addColorStop(0, 'rgba(255,255,255,1)');
-  g.addColorStop(0.35, 'rgba(255,255,255,0.75)');
-  g.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 32, 256);
-  const side = ctx.createLinearGradient(0, 0, 32, 0);
-  side.addColorStop(0, 'rgba(0,0,0,1)');
-  side.addColorStop(0.3, 'rgba(0,0,0,0)');
-  side.addColorStop(0.7, 'rgba(0,0,0,0)');
-  side.addColorStop(1, 'rgba(0,0,0,1)');
-  ctx.globalCompositeOperation = 'destination-out';
-  ctx.fillStyle = side;
-  ctx.fillRect(0, 0, 32, 256);
-  return new CanvasTexture(canvas);
+function columnTexture(): DataTexture {
+  const { canvas, ctx } = makeCpuCanvas(32, 256);
+  if (ctx) {
+    const g = ctx.createLinearGradient(0, 256, 0, 0);
+    g.addColorStop(0, 'rgba(255,255,255,1)');
+    g.addColorStop(0.35, 'rgba(255,255,255,0.75)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 32, 256);
+    const side = ctx.createLinearGradient(0, 0, 32, 0);
+    side.addColorStop(0, 'rgba(0,0,0,1)');
+    side.addColorStop(0.3, 'rgba(0,0,0,0)');
+    side.addColorStop(0.7, 'rgba(0,0,0,0)');
+    side.addColorStop(1, 'rgba(0,0,0,1)');
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.fillStyle = side;
+    ctx.fillRect(0, 0, 32, 256);
+  }
+  return canvasToDataTexture(canvas);
 }
 
 interface Crate {

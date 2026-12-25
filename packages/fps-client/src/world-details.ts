@@ -1,6 +1,7 @@
 import type { Vec3 } from '@duty-shooter/fps-core';
 import { attribute, clamp, color, cos, dot, float, fwidth, max, min, mix, normalWorld, positionLocal, sin, smoothstep, texture, time, uv, vec3 } from 'three/tsl';
-import { AddEquation, AdditiveBlending, BufferAttribute, BufferGeometry, CanvasTexture, CustomBlending, DstColorFactor, Float32BufferAttribute, Mesh, MeshBasicNodeMaterial, MeshStandardNodeMaterial, NoColorSpace, OneFactor, PlaneGeometry, SRGBColorSpace, SrcColorFactor, ZeroFactor } from 'three/webgpu';
+import { AddEquation, AdditiveBlending, BufferAttribute, BufferGeometry, CustomBlending, DataTexture, DstColorFactor, Float32BufferAttribute, Mesh, MeshBasicNodeMaterial, MeshStandardNodeMaterial, NoColorSpace, OneFactor, PlaneGeometry, SRGBColorSpace, SrcColorFactor, ZeroFactor } from 'three/webgpu';
+import { bytesToDataTexture, canvasToDataTexture, makeCpuCanvas, updateDataTextureFromCanvas } from './canvas-texture';
 import { atlasUv, type Stencil, type SurfaceLayout } from './surfaces';
 import { haze, horizonColor, sunColor, sunDir, type ProbeField } from './surface-materials';
 
@@ -25,14 +26,15 @@ const PAPER = '#f2ead6';
 export class PopulationSign {
   readonly mesh: Mesh;
   readonly #canvas: HTMLCanvasElement;
-  readonly #texture: CanvasTexture;
+  readonly #ctx: CanvasRenderingContext2D | null;
+  readonly #texture: DataTexture;
   #shown = '';
 
   constructor(at: SignPlacement) {
-    this.#canvas = document.createElement('canvas');
-    this.#canvas.width = 1024;
-    this.#canvas.height = Math.round((1024 * at.height) / at.width);
-    this.#texture = new CanvasTexture(this.#canvas);
+    const { canvas, ctx } = makeCpuCanvas(1024, Math.round((1024 * at.height) / at.width));
+    this.#canvas = canvas;
+    this.#ctx = ctx;
+    this.#texture = canvasToDataTexture(this.#canvas);
     this.#texture.colorSpace = SRGBColorSpace;
     this.#texture.anisotropy = 8;
     const material = new MeshStandardNodeMaterial({ map: this.#texture, roughness: 0.8 });
@@ -50,11 +52,11 @@ export class PopulationSign {
     if (key === this.#shown) return;
     this.#shown = key;
     this.#draw(population, kills);
-    this.#texture.needsUpdate = true;
+    updateDataTextureFromCanvas(this.#canvas, this.#texture);
   }
 
   #draw(population: number, kills: number): void {
-    const ctx = this.#canvas.getContext('2d');
+    const ctx = this.#ctx;
     if (!ctx) return;
     const { width: w, height: h } = this.#canvas;
     ctx.fillStyle = PAPER;
@@ -300,16 +302,11 @@ function edt1d(grid: Float64Array, offset: number, stride: number, length: numbe
  * what the face's colour is multiplied by there (halved, so 0.5 leaves it be). The blend multiplies what is already
  * drawn there, so the paint wears the face's own light and grain.
  */
-export function stencilMesh(s: Stencil): { mesh: Mesh; map: CanvasTexture } {
+export function stencilMesh(s: Stencil): { mesh: Mesh; map: DataTexture } {
   const w = Math.min(2048, Math.ceil(s.width * STENCIL_PX));
   const h = Math.min(2048, Math.ceil(s.height * STENCIL_PX));
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d');
   const layers = stencilLayers(s, w, h);
-  if (ctx && layers) ctx.putImageData(new ImageData(layers, w, h), 0, 0);
-  const map = new CanvasTexture(canvas);
+  const map = bytesToDataTexture(layers, w, h);
   map.colorSpace = NoColorSpace;
   map.premultiplyAlpha = false;
   map.anisotropy = 8;

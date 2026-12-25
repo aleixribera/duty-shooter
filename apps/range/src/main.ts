@@ -190,6 +190,8 @@ async function startGame(canvas: HTMLCanvasElement, status: HTMLElement, forceWe
   const breath = async () => {
     await quietFor(BREATH_MS, () => lastPress);
     while (!hurried && menu.gunStage?.busy) await new Promise((done) => setTimeout(done, 50));
+    // During idle menu warm-up, yield a frame between shader compilations so the background map never hitches.
+    if (!hurried) await new Promise<void>((done) => requestAnimationFrame(() => done()));
   };
   /** The game on show ready to play, with nothing held back for a quieter moment. */
   const ready = () => {

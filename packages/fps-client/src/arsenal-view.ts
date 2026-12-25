@@ -1,6 +1,7 @@
 import { TICK_SECONDS, viewDirection, type GrenadeOutput, type PlayerOutput, type Vec3 } from '@duty-shooter/fps-core';
-import { AdditiveBlending, CanvasTexture, Group, Mesh, MeshBasicNodeMaterial, PlaneGeometry, SRGBColorSpace, type Camera, type Object3D, type Scene } from 'three/webgpu';
+import { AdditiveBlending, DataTexture, Group, Mesh, MeshBasicNodeMaterial, PlaneGeometry, SRGBColorSpace, type Camera, type Object3D, type Scene } from 'three/webgpu';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { canvasToDataTexture, makeCpuCanvas } from './canvas-texture';
 import { disposeAuthored } from './viewmodel/authored-m4a1';
 
 /** A scope glints only for viewers further than this (m)… */
@@ -10,22 +11,22 @@ const GLINT_CONE = 0.35;
 /** Aimed at least this far before the glint shows. */
 const GLINT_ADS = 0.6;
 
-function glintTexture(): CanvasTexture {
+function glintTexture(): DataTexture {
   const size = 64;
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = size;
-  const ctx = canvas.getContext('2d') as CanvasRenderingContext2D;
-  const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
-  g.addColorStop(0, 'rgba(255,255,250,1)');
-  g.addColorStop(0.15, 'rgba(255,245,215,0.9)');
-  g.addColorStop(0.5, 'rgba(255,220,160,0.18)');
-  g.addColorStop(1, 'rgba(255,220,160,0)');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, size, size);
-  // A thin horizontal streak, like light caught in a lens.
-  ctx.fillStyle = 'rgba(255,250,235,0.7)';
-  ctx.fillRect(0, size / 2 - 1, size, 2);
-  const texture = new CanvasTexture(canvas);
+  const { canvas, ctx } = makeCpuCanvas(size, size);
+  if (ctx) {
+    const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+    g.addColorStop(0, 'rgba(255,255,250,1)');
+    g.addColorStop(0.15, 'rgba(255,245,215,0.9)');
+    g.addColorStop(0.5, 'rgba(255,220,160,0.18)');
+    g.addColorStop(1, 'rgba(255,220,160,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, size, size);
+    // A thin horizontal streak, like light caught in a lens.
+    ctx.fillStyle = 'rgba(255,250,235,0.7)';
+    ctx.fillRect(0, size / 2 - 1, size, 2);
+  }
+  const texture = canvasToDataTexture(canvas);
   texture.colorSpace = SRGBColorSpace;
   return texture;
 }

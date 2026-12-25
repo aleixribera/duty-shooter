@@ -7,7 +7,7 @@ import {
   BoxGeometry,
   BufferAttribute,
   BufferGeometry,
-  CanvasTexture,
+  DataTexture,
   type Texture,
   Color,
   DirectionalLight,
@@ -33,6 +33,7 @@ import { atlasUv, GRIME_MARKS, grimeQuads, layoutSurfaces, LIGHTING, SCATTER_FIN
 import { cornerCreases, cornerEdges, creaseEdges, openEdges } from './surfaces/edges';
 import { TerrainView } from './terrain-view';
 import { SurfaceBlocks, surfaceBlocks } from './surface-blocks';
+import { canvasToDataTexture, makeCpuCanvas } from './canvas-texture';
 import { hasDistanceDetail } from './detail';
 import { PICTURE, keeps, type QualityProfile } from './quality';
 import { Train } from './train';
@@ -298,11 +299,15 @@ function surfaceGeometries(
   return out;
 }
 
+const _sunZ = new Vector3();
+const _sunX = new Vector3();
+const _sunY = new Vector3();
+const _sunP = new Vector3();
+const _sunAt = new Vector3();
+
 function labelMesh(label: WorldLabel): Mesh {
-  const canvas = document.createElement('canvas');
-  const ctx = canvas.getContext('2d');
+  const { canvas, ctx } = makeCpuCanvas(64, 128);
   const font = 96;
-  canvas.height = 128;
   if (ctx) {
     ctx.font = `700 ${font}px system-ui, sans-serif`;
     canvas.width = Math.ceil(ctx.measureText(label.text).width + 48);
@@ -313,7 +318,7 @@ function labelMesh(label: WorldLabel): Mesh {
     ctx.textBaseline = 'middle';
     ctx.fillText(label.text, 24, canvas.height / 2 + 4);
   }
-  const texture = new CanvasTexture(canvas);
+  const texture = canvasToDataTexture(canvas);
   texture.colorSpace = SRGBColorSpace;
   texture.anisotropy = 8;
   const height = label.size;
@@ -392,7 +397,7 @@ export class WorldView {
   readonly #lit = new WeakSet<object>();
   readonly #sign: PopulationSign | null = null;
   /** The stencils' textures, which their materials hold in a node rather than as a map. */
-  readonly #stencilMaps: CanvasTexture[] = [];
+  readonly #stencilMaps: DataTexture[] = [];
   /** Settles once the map's models are in the scene, or have failed to load. */
   readonly modelsIn: Promise<void> = Promise.resolve();
   /** Which face a shot struck, for what its impact looks and sounds like. */
@@ -755,16 +760,20 @@ export class WorldView {
     this.#sun.shadow.needsUpdate = true;
     const d = currentLighting().sunDirection;
     // The light's view: x and y across it, z toward the sun (as lookAt builds it with +y up).
-    const z = new Vector3(d[0], d[1], d[2]);
-    const x = new Vector3(0, 1, 0).cross(z).normalize();
-    const y = z.clone().cross(x);
-    const p = new Vector3(position[0], 0, position[2]);
+    _sunZ.set(d[0], d[1], d[2]);
+    _sunX.set(0, 1, 0).cross(_sunZ).normalize();
+    _sunY.crossVectors(_sunZ, _sunX);
+    _sunP.set(position[0], 0, position[2]);
     const t = this.#shadowTexel;
-    const at = x.multiplyScalar(Math.round(p.dot(x) / t) * t).add(y.multiplyScalar(Math.round(p.dot(y) / t) * t)).add(z.clone().multiplyScalar(p.dot(z)));
-    this.#shadowCentre.value.set(at.x, at.z);
-    setShadowReach(at.x, at.z, this.#shadowRadius.value);
-    this.#sun.target.position.copy(at);
-    this.#sun.position.copy(at).addScaledVector(z, 100);
+    _sunAt
+      .copy(_sunX)
+      .multiplyScalar(Math.round(_sunP.dot(_sunX) / t) * t)
+      .addScaledVector(_sunY, Math.round(_sunP.dot(_sunY) / t) * t)
+      .addScaledVector(_sunZ, _sunP.dot(_sunZ));
+    this.#shadowCentre.value.set(_sunAt.x, _sunAt.z);
+    setShadowReach(_sunAt.x, _sunAt.z, this.#shadowRadius.value);
+    this.#sun.target.position.copy(_sunAt);
+    this.#sun.position.copy(_sunAt).addScaledVector(_sunZ, 100);
     this.#sun.target.updateMatrixWorld();
   }
 }

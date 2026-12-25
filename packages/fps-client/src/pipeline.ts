@@ -159,22 +159,31 @@ export const DREAD_GRADE = {
  * the last ten seconds.
  */
 function mooded(c: Node<'vec3'>, drain: Node<'float'>, dread: Node<'float'>, beat: Node<'float'>): Node<'vec3'> {
-  const grey = dot(c, LUMA);
-  const drained = mix(c, vec3(grey).mul(vec3(0.94, 0.98, 1.04)), drain.mul(0.82)).mul(float(1).sub(drain.mul(0.05)));
-  const luma = dot(drained, LUMA);
-  const lamp = vec3(luma).mul(vec3(1.3, 0.96, 0.56));
-  const lit = mix(drained, lamp, dread.mul(0.5).mul(float(1).sub(smoothstep(float(0.45), float(1.1), luma).mul(0.7))));
-  const above = lit.sub(0.18).mul(dread.mul(DREAD_GRADE.highlightStretch).add(1)).add(0.18);
-  const below = pow(max(lit, vec3(1e-5)).div(0.18), vec3(dread.mul(DREAD_GRADE.shadowGamma).add(1))).mul(0.18);
-  const tight = mix(below, above, step(float(0.18), lit));
-  // Lift deep shadows onto a warm ember floor proportional to dread so dark rifles, gloves and shadowed
-  // streets keep their form instead of collapsing into flat black silhouettes in the final 30 seconds (review 14h #2).
-  const darkWeight = float(1).sub(smoothstep(float(0), float(DREAD_GRADE.shadowFloorCeiling), luma));
-  const floor = vec3(...DREAD_GRADE.shadowFloor).mul(dread).mul(darkWeight);
-  const lifted = tight.add(floor);
-  const edge = length(screenUV.sub(0.5).mul(vec2(1, 0.7)));
-  const closed = lifted.mul(float(1).sub(smoothstep(float(DREAD_GRADE.vignetteInner), float(DREAD_GRADE.vignetteOuter), edge).mul(dread).mul(DREAD_GRADE.vignetteStrength)));
-  return closed.mul(beat.mul(0.09).add(1)) as unknown as Node<'vec3'>;
+  return Fn(() => {
+    const out = vec3(c).toVar();
+    // Uniform-coherent branch: during normal play (full health, before last minute), skip all grading ALU work.
+    If(drain.greaterThan(0).or(dread.greaterThan(0)).or(beat.greaterThan(0)), () => {
+      const grey = dot(out, LUMA);
+      const drained = mix(out, vec3(grey).mul(vec3(0.94, 0.98, 1.04)), drain.mul(0.82)).mul(float(1).sub(drain.mul(0.05))).toVar();
+      If(dread.greaterThan(0), () => {
+        const luma = dot(drained, LUMA);
+        const lamp = vec3(luma).mul(vec3(1.3, 0.96, 0.56));
+        const lit = mix(drained, lamp, dread.mul(0.5).mul(float(1).sub(smoothstep(float(0.45), float(1.1), luma).mul(0.7))));
+        const above = lit.sub(0.18).mul(dread.mul(DREAD_GRADE.highlightStretch).add(1)).add(0.18);
+        const below = pow(max(lit, vec3(1e-5)).div(0.18), vec3(dread.mul(DREAD_GRADE.shadowGamma).add(1))).mul(0.18);
+        const tight = mix(below, above, step(float(0.18), lit));
+        // Lift deep shadows onto a warm ember floor proportional to dread so dark rifles, gloves and shadowed
+        // streets keep their form instead of collapsing into flat black silhouettes in the final 30 seconds (review 14h #2).
+        const darkWeight = float(1).sub(smoothstep(float(0), float(DREAD_GRADE.shadowFloorCeiling), luma));
+        const floor = vec3(...DREAD_GRADE.shadowFloor).mul(dread).mul(darkWeight);
+        const lifted = tight.add(floor);
+        const edge = length(screenUV.sub(0.5).mul(vec2(1, 0.7)));
+        drained.assign(lifted.mul(float(1).sub(smoothstep(float(DREAD_GRADE.vignetteInner), float(DREAD_GRADE.vignetteOuter), edge).mul(dread).mul(DREAD_GRADE.vignetteStrength))));
+      });
+      out.assign(drained.mul(beat.mul(0.09).add(1)));
+    });
+    return out;
+  })() as unknown as Node<'vec3'>;
 }
 
 /**
@@ -281,15 +290,26 @@ export class GamePipeline {
       const over = vec4(mix(scene.add(shaft), vm.rgb, vm.a), 1);
       // The nuke: a scorched grade after the blast (burnt orange, deeper shadows), and a white-out at the instant of it.
       const c = mooded(filmLook(over.rgb as never), this.#drain as never, this.#dread as never, this.#beat as never);
-      const luma = dot(c, LUMA);
-      const warm = mix(c, vec3(luma).mul(vec3(1.35, 0.9, 0.6)), float(0.6));
-      const graded = warm.mul(warm).div(warm.add(0.12)).mul(1.02);
-      return vec4(mix(mix(c, graded, this.#grade), vec3(1.7, 1.6, 1.45), this.#flash), 1) as unknown as Node<'vec4'>;
+      const out = Fn(() => {
+        const res = vec3(c).toVar();
+        If(this.#grade.greaterThan(0).or(this.#flash.greaterThan(0)), () => {
+          const luma = dot(res, LUMA);
+          const warm = mix(res, vec3(luma).mul(vec3(1.35, 0.9, 0.6)), float(0.6));
+          const graded = warm.mul(warm).div(warm.add(0.12)).mul(1.02);
+          res.assign(mix(mix(res, graded, this.#grade), vec3(1.7, 1.6, 1.45), this.#flash));
+        });
+        return vec4(res, 1);
+      })();
+      return out as unknown as Node<'vec4'>;
     };
     const composite = finish(color);
     // Only real highlights bloom (flashes, glints), not sunlit ground. Its bright pass is drawn at half size and blurred
-    // wide, so it reads the picture without the sharpening and the shimmer, which it would blur away (0.14 ms on the toaster).
-    this.#bloom = bloom(finish(image.sample(screenUV).rgb as unknown as Node<'vec3'>), BLOOM, 0.35, 1.6);
+    // wide, so it reads the raw composited highlights directly without running filmLook/mooded grain & vignette a second time.
+    const bloomSource = vec4(
+      mix(mix(image.sample(screenUV).rgb.add(shaft), vm.rgb, vm.a), vec3(1.7, 1.6, 1.45), this.#flash),
+      1,
+    ) as unknown as Node<'vec4'>;
+    this.#bloom = bloom(bloomSource, BLOOM, 0.35, 1.6);
     this.#owned.push(this.#bloom);
     this.#pipeline.outputNode = composite.add(this.#bloom);
     this.#pipeline.needsUpdate = true;

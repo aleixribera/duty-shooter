@@ -84,6 +84,7 @@ function lookFor(p: PlayerOutput, allegiance: Allegiance): Look {
  */
 class GunModels {
   readonly #m4a1: () => Object3D;
+  readonly #material = new MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.2 });
   readonly #models = new Map<WeaponId, { geometry: BufferGeometry; material: MeshStandardNodeMaterial } | null>();
   readonly #loading = new Map<WeaponId, Promise<void>>();
   #disposed = false;
@@ -149,15 +150,15 @@ class GunModels {
     });
     const geometry = mergeGeometries(geometries) ?? new BufferGeometry();
     for (const g of geometries) g.dispose();
-    return { geometry, material: new MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.2 }) };
+    return { geometry, material: this.#material };
   }
 
   dispose(): void {
     this.#disposed = true;
     for (const model of this.#models.values()) {
       model?.geometry.dispose();
-      model?.material.dispose();
     }
+    this.#material.dispose();
   }
 }
 

@@ -29,7 +29,7 @@ export interface QualityProfile {
 export const PICTURE: QualityProfile = {
   shadowMapSize: 2048,
   shadowDistance: 45,
-  shadowRate: 60,
+  shadowRate: 30,
   aoSamples: 8,
   viewmodelSamples: 4,
   particles: 1,

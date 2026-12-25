@@ -9,7 +9,7 @@ import {
   SrcColorFactor,
   ZeroFactor,
   NormalBlending,
-  CanvasTexture,
+  DataTexture,
   Color,
   CylinderGeometry,
   DoubleSide,
@@ -33,6 +33,7 @@ import {
   type Node,
   type Scene,
 } from 'three/webgpu';
+import { canvasToDataTexture, makeCpuCanvas } from './canvas-texture';
 import { ambientTint, currentLighting, haze, horizonColor, skyZenith, sunColor, sunDir, type ProbeField } from './surface-materials';
 import { cloudAt } from './surface-tiles';
 import { PICTURE } from './quality';
@@ -491,20 +492,16 @@ function holeTile(S: number): Uint8ClampedArray<ArrayBuffer> {
 }
 
 /** Four bullet holes (`holeTile`), two by two: a decal shows the one its slot picks. Linear: 128 is the neutral grey of a ×2 modulate. */
-function holeTexture(): CanvasTexture {
+function holeTexture(): DataTexture {
   // 256 px a hole, so one a hand from the eye is still sharp.
   const S = 256;
-  const c = document.createElement('canvas');
-  c.width = c.height = S * 2;
-  const g = c.getContext('2d');
+  const { canvas: c, ctx: g } = makeCpuCanvas(S * 2, S * 2);
   for (let k = 0; k < 4; k++) g?.putImageData(new ImageData(holeTile(S), S, S), (k % 2) * S, Math.floor(k / 2) * S);
-  return new CanvasTexture(c);
+  return canvasToDataTexture(c);
 }
 
-function splatTexture(): CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = c.height = 64;
-  const g = c.getContext('2d');
+function splatTexture(): DataTexture {
+  const { canvas: c, ctx: g } = makeCpuCanvas(64, 64);
   if (g) {
     g.fillStyle = 'rgba(255,255,255,1)';
     for (let i = 0; i < 14; i++) {
@@ -515,7 +512,7 @@ function splatTexture(): CanvasTexture {
       g.fill();
     }
   }
-  const t = new CanvasTexture(c);
+  const t = canvasToDataTexture(c);
   t.colorSpace = SRGBColorSpace;
   return t;
 }
@@ -534,7 +531,7 @@ class DecalLayer {
   /** Each decal's point, normal and size, for a modulate layer's overlap test. */
   readonly #laid: Float32Array;
 
-  constructor(max: number, texture: CanvasTexture, modulate = false) {
+  constructor(max: number, texture: DataTexture, modulate = false) {
     this.#max = max;
     this.#upright = modulate;
     this.#laid = new Float32Array(modulate ? max * 7 : 0);

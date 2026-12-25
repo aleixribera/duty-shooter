@@ -282,6 +282,7 @@ class Level {
   }
 
   finish(count: number): void {
+    if (count === 0 && this.mesh.count === 0 && !this.mesh.visible) return;
     this.mesh.count = count;
     this.mesh.visible = count > 0;
     if (count === 0) return;
@@ -354,9 +355,20 @@ export class KindView {
     return (Math.floor(x / TILE) + 1024) * 4096 + Math.floor(z / TILE) + 1024;
   }
 
+  /**
+   * How overdue this kind is for a refill at `(x, y, z)` and `zoom`: `0` when
+   * still within `#refill`, `>= 1` when due, `Infinity` before its first fill
+   * or after a zoom change.
+   */
+  urgency(x: number, y: number, z: number, zoom: number): number {
+    if (!this.#at || zoom !== this.#zoom) return Infinity;
+    const d = Math.hypot(x - this.#at[0], y - this.#at[1], z - this.#at[2]);
+    return d >= this.#refill ? d / this.#refill : 0;
+  }
+
   /** Refills the meshes round (x, y, z) once the camera has moved far enough from the last fill, or the zoom changed. */
   follow(x: number, y: number, z: number, zoom: number): void {
-    if (this.#at && zoom === this.#zoom && Math.hypot(x - this.#at[0], y - this.#at[1], z - this.#at[2]) < this.#refill) return;
+    if (this.urgency(x, y, z, zoom) === 0) return;
     this.#at = [x, y, z];
     this.#zoom = zoom;
     this.fill(x, y, z, zoom);
@@ -449,12 +461,37 @@ export class PlantsView {
   }
 
   #zoom = 1;
+  #lastPos: readonly [number, number, number] | null = null;
 
-  /** Keeps the meshes filled round the camera. */
+  /**
+   * Keeps the meshes filled round the camera. Staggered to at most 3 kinds per
+   * frame during normal movement (most overdue first) so dozens of kinds never
+   * upload hundreds of instance buffers in a single frame and stall WebGPU's
+   * writeBuffer queue; initial fill, zoom changes and teleports (>= 64 m) fill
+   * immediately.
+   */
   update(position: readonly [number, number, number]): void {
     if (this.#kinds.length === 0) return;
     const [x, y, z] = position;
-    for (const k of this.#kinds) k.follow(x, y, z, this.#zoom);
+    const teleport = this.#lastPos === null || Math.hypot(x - this.#lastPos[0], y - this.#lastPos[1], z - this.#lastPos[2]) >= 64;
+    this.#lastPos = [x, y, z];
+    if (teleport) {
+      for (const k of this.#kinds) k.follow(x, y, z, this.#zoom);
+      return;
+    }
+    const due: { kind: KindView; u: number }[] = [];
+    for (const k of this.#kinds) {
+      const u = k.urgency(x, y, z, this.#zoom);
+      if (u === Infinity) {
+        k.follow(x, y, z, this.#zoom);
+      } else if (u >= 1) {
+        due.push({ kind: k, u });
+      }
+    }
+    if (due.length === 0) return;
+    if (due.length > 3) due.sort((a, b) => b.u - a.u);
+    const limit = Math.min(due.length, 3);
+    for (let i = 0; i < limit; i++) due[i]!.kind.follow(x, y, z, this.#zoom);
   }
 
   /** The view's magnification (1 unscoped): the rings reach farther through a scope, from the next `update`. */
