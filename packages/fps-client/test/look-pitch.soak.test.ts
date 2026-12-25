@@ -10,7 +10,7 @@ describe('mouse look pitch limits, a long life online', () => {
     const m = createNetworkedMatch({ solids: [FLOOR], spawns: [{ position: [0, 0, 0], yaw: 0 }], latency: 0.04 });
     const c = m.join('ann', { loadout: { primary, secondary: 'pistol', grenade: null } });
     const mouse = hand(c);
-    fireHoldingLevel(m, c, mouse, minutes(4));
+    fireHoldingLevel(m, c, mouse, minutes(5));
     // Held level, with far more than half a turn of kicks pulled against.
     expect(Math.abs(c.latest!.self!.pitch)).toBeLessThan(10 * DEG);
     expect(mouse.pitch).toBeLessThan(-180 * DEG);
