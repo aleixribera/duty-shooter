@@ -50,7 +50,7 @@ const COUNT_UP = 0.35;
 /** When each beat of a kill comes, in seconds after it (DESIGN.md, Motion): +score lights, the reason lines, the Medal. */
 const BEAT_TOTAL = 0.12;
 const BEAT_LINES = 0.3;
-const BEAT_MEDAL = 0.75;
+const BEAT_MEDAL = 0.45;
 /** The kill's beats and ends in seconds, for the test that holds them to DESIGN.md. */
 export const KILL_BEATS = { total: BEAT_TOTAL, lines: BEAT_LINES, medal: BEAT_MEDAL, totalGone: SCORE_LINE_LIFE, linesGone: SCORE_LINE_LIFE, medalGone: SCORE_MEDAL_LIFE } as const;
 /** Lines on screen at once: older ones leave early rather than run down into the readouts. */
@@ -59,7 +59,7 @@ const MAX_LINES = 6;
 export const SCORE_FEED_CSS = `
 .ds-score { position: absolute; left: calc(50% + 124px); top: calc(50% + 16px); width: 300px; font-variant-numeric: tabular-nums; text-shadow: 0 1px 2px rgb(0 0 0 / 0.9); }
 /* Text over the world stands on a scrim: each row carries its own, running out to the right, and takes it along when it fades. */
-/* The kill's beats (DESIGN.md, Motion): +score lights at 120 ms, the reason lines come at 300 ms, a Medal lights on its plate at 750 ms. */
+/* The kill's beats (DESIGN.md, Motion): +score lights at 120 ms, the reason lines come at 300 ms, a Medal lights on its plate at 450 ms, all gone by 1.8 s. */
 .ds-score .total, .ds-score .lines div { padding: 0 12px; background: linear-gradient(90deg, var(--ds-scrim-soft) 35%, transparent); }
 .ds-score .medal { --ds-ch: 10px; width: max-content; margin-bottom: 6px; padding: 0 16px; height: 40px; font-family: var(--ds-font-display); font-size: var(--ds-type-heading); line-height: 40px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; white-space: nowrap; text-shadow: 0 0 22px var(--ds-light-glow); opacity: 0; }
 .ds-score .medal.on { animation: ds-score-medal ${SCORE_MEDAL_LIFE - BEAT_MEDAL}s var(--ds-ease) ${BEAT_MEDAL}s both; }

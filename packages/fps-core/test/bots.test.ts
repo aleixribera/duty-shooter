@@ -222,6 +222,17 @@ describe('a bot', () => {
     expect(new Set(profiles.map((p) => `${p.reaction.toFixed(3)}:${p.aimError.toFixed(4)}:${p.wobbleRate.toFixed(3)}`)).size).toBe(profiles.length);
     // Hunches about where enemies are stay rare.
     for (const p of profiles) expect(p.hunch).toBeLessThanOrEqual(0.25);
+    // Anchors hold angles without camping dead lines; rushers and flankers keep lively CQB strafe and slide energy.
+    for (const p of profiles.filter((b) => b.style === 'anchor')) {
+      expect(p.holdTime).toBeGreaterThanOrEqual(2);
+      expect(p.holdTime).toBeLessThanOrEqual(4.5);
+    }
+    const avg = (style: string, key: 'strafeTime' | 'slide') => {
+      const of = profiles.filter((p) => p.style === style);
+      return of.reduce((n, p) => n + p[key], 0) / of.length;
+    };
+    expect(avg('rusher', 'strafeTime')).toBeLessThan(avg('anchor', 'strafeTime'));
+    expect(avg('flanker', 'slide')).toBeGreaterThan(avg('anchor', 'slide') * 4);
   });
 
   it('plays the same way every time', () => {

@@ -13,7 +13,7 @@ const names = (id: string) => ({ v1: 'Vera', v2: 'Otto' })[id] ?? id;
 
 describe('the score lines beside the crosshair', () => {
   it("lands a kill in DESIGN.md's beats and is gone by 1.8 s", () => {
-    expect([KILL_BEATS.total, KILL_BEATS.lines, KILL_BEATS.medal]).toEqual([0.12, 0.3, 0.75]);
+    expect([KILL_BEATS.total, KILL_BEATS.lines, KILL_BEATS.medal]).toEqual([0.12, 0.3, 0.45]);
     expect(KILL_BEATS.totalGone).toBeLessThanOrEqual(1.8);
     expect(KILL_BEATS.linesGone).toBeLessThanOrEqual(1.8);
     expect(KILL_BEATS.medalGone).toBeLessThanOrEqual(1.8);

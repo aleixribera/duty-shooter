@@ -12,7 +12,7 @@ import { trapBirdsVoice, trapGravelVoice, trapMetalVoice } from './traps';
 import { trainClackVoice, trainHornVoice, trainRumbleVoice } from './train';
 import type { SoundEventName, SoundParams, Voice, VoiceExtras } from './types';
 import { deathVoice, painVoice } from './soldier-voice';
-import { challengeDoneVoice, damageTakenVoice, headshotKillVoice, headshotMarkerVoice, hitMarkerVoice, killMarkerVoice, medalVoice, pingEnemyVoice, pingVoice, rankUpVoice } from './ui';
+import { challengeDoneVoice, damageTakenVoice, headshotKillVoice, headshotMarkerVoice, hitMarkerVoice, killMarkerVoice, medalVoice, multiKillVoice, pingEnemyVoice, pingVoice, rankUpVoice } from './ui';
 import {
   adsInVoice,
   adsOutVoice,
@@ -71,6 +71,7 @@ export function createDefaultVoices(): Record<SoundEventName, Voice & VoiceExtra
     killMarker: killMarkerVoice(),
     headshotMarker: headshotMarkerVoice(),
     headshotKill: headshotKillVoice(),
+    multiKill: multiKillVoice(),
     medal: medalVoice(),
     rankUp: rankUpVoice(),
     challengeDone: challengeDoneVoice(),

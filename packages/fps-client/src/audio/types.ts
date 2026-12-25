@@ -44,6 +44,7 @@ export type SoundEventName =
   | 'killMarker'
   | 'headshotMarker'
   | 'headshotKill' // the kill confirm for a kill through the head (not placed in the world)
+  | 'multiKill' // ascending chime for 2nd/3rd/4th+ rapid kills (params.intensity picks the tier)
   | 'medal' // a Medal earned (not placed in the world)
   | 'rankUp' // a Rank crossed, on the end screen (not placed in the world)
   | 'challengeDone' // a daily Challenge completed, on the end screen (not placed in the world)

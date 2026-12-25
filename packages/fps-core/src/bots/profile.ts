@@ -118,19 +118,19 @@ const STYLES: Readonly<Record<BotStyle, Partial<Record<Tunable, Range>>>> = {
   // Closes in fast, sprints and slides, fires on the move, rarely waits.
   rusher: {
     reaction: [0.26, 0.38], aggression: [0.75, 0.95], fightRange: [5, 9], adsRange: [13, 18], burstRange: [24, 30], burst: [1, 1.4],
-    crouch: [0.05, 0.15], hold: [0.02, 0.08], holdTime: [1, 2], standStill: [0.04, 0.1], strafeTime: [0.3, 0.6], slide: [0.006, 0.012],
+    crouch: [0.05, 0.15], hold: [0.02, 0.08], holdTime: [1, 2], standStill: [0.04, 0.1], strafeTime: [0.3, 0.6], slide: [0.008, 0.015],
     reloadBelow: [6, 10], roam: [26, 32], teamwork: [-14, -8], chase: [6, 8], hunch: [0.2, 0.25],
   },
   // Goes wide, away from the team, to come at fights from the side.
   flanker: {
     aggression: [0.5, 0.7], fightRange: [9, 14], adsRange: [9, 12], crouch: [0.15, 0.25], hold: [0.1, 0.2], holdTime: [1.5, 3],
-    standStill: [0.1, 0.15], strafeTime: [0.5, 1], slide: [0.004, 0.007], reloadBelow: [10, 14],
+    standStill: [0.1, 0.15], strafeTime: [0.46, 0.92], slide: [0.006, 0.01], reloadBelow: [10, 14],
     roam: [28, 36], teamwork: [-20, -14], chase: [5, 7], hunch: [0.15, 0.22],
   },
   // Holds angles crouched, fights from range, short careful bursts, gives up a chase early.
   anchor: {
     reaction: [0.3, 0.45], aggression: [0.1, 0.3], fightRange: [18, 26], adsRange: [6, 8], burstRange: [16, 20], burst: [0.7, 1],
-    crouch: [0.45, 0.65], hold: [0.6, 0.8], holdTime: [3, 7], standStill: [0.3, 0.45], strafeTime: [0.6, 1.2], slide: [0, 0.001],
+    crouch: [0.45, 0.65], hold: [0.6, 0.8], holdTime: [2, 4.5], standStill: [0.3, 0.45], strafeTime: [0.6, 1.2], slide: [0, 0.001],
     reloadBelow: [14, 18], roam: [12, 18], teamwork: [-8, -4], chase: [2.5, 4], hunch: [0.1, 0.12],
   },
   // Covers the whole map in long loops.

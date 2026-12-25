@@ -6,6 +6,7 @@ import { BED_SECONDS, LOOPED, STEMS, renderStem } from '../src/audio/music/score
 import { SIREN_BLAST_SECONDS, SIREN_FALL_SECONDS, SIREN_HOLD_SECONDS, SIREN_OVERLAP, SIREN_RISE_SECONDS, sirenBlast } from '../src/audio/countdown';
 import { createRng } from '../src/audio/dsp';
 import { busOf, distanceGain, softClipCurve } from '../src/audio/system';
+import { headshotKillVoice, hitMarkerVoice, killMarkerVoice, multiKillVoice } from '../src/audio/ui';
 import { boltReleaseVoice, chargingHandleVoice, dryFireVoice, magInVoice, magOutVoice, weaponRaiseVoice } from '../src/audio/weapon';
 import { CountdownSounds, geigerRate, sirenSpot } from '../src/countdown-sounds';
 import { DEFAULT_SETTINGS, mixOf, parseSettings } from '../src/settings';
@@ -33,6 +34,7 @@ describe('the mix', () => {
     expect(busOf('gunshot')).toBe('effects');
     expect(busOf('footstep')).toBe('effects');
     expect(busOf('hitMarker')).toBe('ui');
+    expect(busOf('multiKill')).toBe('ui');
     expect(busOf('medal')).toBe('ui');
     // In your head rather than in the world, but not the interface's: they follow the effects volume.
     expect(busOf('heartbeat')).toBe('effects');
@@ -566,5 +568,41 @@ describe("the master's clipper", () => {
     for (let i = 1; i < curve.length; i++) expect(curve[i]).toBeGreaterThanOrEqual(curve[i - 1] ?? -1);
     expect(Math.max(...curve.map(Math.abs))).toBeLessThan(ceiling);
     expect(at(1)).toBeGreaterThan(ceiling * 0.95);
+  });
+});
+
+describe('hit, kill, and multi-kill UI feedback voices', () => {
+  it('renders crisp non-clipping hit, kill, headshot-kill, and ascending multi-kill tiers', () => {
+    const peakOf = (buf: Float32Array) => {
+      let peak = 0;
+      for (const v of buf) peak = Math.max(peak, Math.abs(v));
+      return peak;
+    };
+    for (const [voice, event] of [
+      [hitMarkerVoice(), 'hitMarker'],
+      [killMarkerVoice(), 'killMarker'],
+      [headshotKillVoice(), 'headshotKill'],
+    ] as const) {
+      const buf = hear(voice, event, {}, null);
+      const peak = peakOf(buf);
+      expect(peak, event).toBeGreaterThan(0.05);
+      expect(peak, event).toBeLessThanOrEqual(1);
+    }
+    const multi = multiKillVoice();
+    const doubleBuf = hear(multi, 'multiKill', { intensity: 0.3 }, null);
+    const tripleBuf = hear(multi, 'multiKill', { intensity: 0.65 }, null);
+    const quadBuf = hear(multi, 'multiKill', { intensity: 1 }, null);
+    for (const [label, buf] of [['double', doubleBuf], ['triple', tripleBuf], ['quad', quadBuf]] as const) {
+      const peak = peakOf(buf);
+      expect(peak, label).toBeGreaterThan(0.05);
+      expect(peak, label).toBeLessThanOrEqual(1);
+    }
+    // Higher multi-kill tiers carry more energy past 180 ms as extra ascending notes land.
+    const tailEnergy = (buf: Float32Array) => {
+      let sum = 0;
+      for (let i = Math.floor(0.18 * SR); i < buf.length; i++) sum += buf[i]! ** 2;
+      return sum;
+    };
+    expect(tailEnergy(quadBuf)).toBeGreaterThan(tailEnergy(doubleBuf));
   });
 });

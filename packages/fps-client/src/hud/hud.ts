@@ -30,10 +30,16 @@ const CSS = `
 .ds-hud { --ds-match-foot: calc(55px + var(--ds-type-display) + var(--ds-safe-t)); position: fixed; inset: 0; pointer-events: none; font: 400 var(--ds-type-body)/1.2 var(--ds-font); color: var(--ds-text); font-variant-numeric: tabular-nums; text-shadow: 0 1px 2px var(--ds-shadow); user-select: none; z-index: 5; }
 .ds-hit { position: absolute; left: 50%; top: 50%; width: 0; height: 0; opacity: 0; }
 .ds-hit i { position: absolute; width: 11px; height: 2.4px; background: var(--ds-reticle); left: -5.5px; top: -1.2px; box-shadow: 0 0 2px var(--ds-shadow); }
-/* A kill's marker is the hit's for 90 ms, then turns the kill colour with a small glow (DESIGN.md, Motion: the kill's beats). */
+/* A kill's marker is the hit's for 90 ms, then turns the kill colour with a small glow and pops an outer double-X tick (DESIGN.md, Motion: the kill's beats). */
 .ds-hit.kill i { animation: ds-hit-kill 90ms step-end both; }
+.ds-hit.kill i::after { content: ''; position: absolute; left: calc(100% + 4px); top: 0; width: 6px; height: 100%; background: var(--ds-alert); box-shadow: 0 0 6px color-mix(in srgb, var(--ds-alert) 70%, transparent); opacity: 0; animation: ds-hit-double 90ms step-end both; }
 @keyframes ds-hit-kill { from { background: var(--ds-reticle); } to { background: var(--ds-alert); box-shadow: 0 0 6px color-mix(in srgb, var(--ds-alert) 70%, transparent); } }
-.ds-hit.head i { width: 15px; left: -7.5px; height: 3px; }
+@keyframes ds-hit-head-kill { from { background: var(--ds-gold); box-shadow: 0 0 6px color-mix(in srgb, var(--ds-gold) 70%, transparent); } to { background: var(--ds-alert); box-shadow: 0 0 8px color-mix(in srgb, var(--ds-alert) 80%, transparent); } }
+@keyframes ds-hit-double { from { opacity: 0; } to { opacity: 1; } }
+/* Headshots wear a crisp gold/amber accent so they read apart from body shots at a glance. */
+.ds-hit.head i { width: 16px; left: -8px; height: 3px; top: -1.5px; background: var(--ds-gold); box-shadow: 0 0 6px color-mix(in srgb, var(--ds-gold) 70%, transparent); }
+.ds-hit.kill.head i { animation: ds-hit-head-kill 90ms step-end both; }
+.ds-hit.kill.head i::after { background: var(--ds-gold); box-shadow: 0 0 6px color-mix(in srgb, var(--ds-gold) 75%, transparent); }
 .ds-hit.shielded i { width: 6px; left: -3px; height: 1.6px; top: -0.8px; background: var(--ds-text-2); }
 .ds-dmg { position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
 .ds-dmg div { position: absolute; left: -70px; top: -230px; width: 140px; height: 40px; border-radius: 50% 50% 0 0 / 100% 100% 0 0; border-top: 6px solid color-mix(in srgb, var(--ds-alert) 85%, transparent); filter: blur(0.6px); transform-origin: 70px 230px; }

@@ -79,10 +79,30 @@ describe('HUD Backlit polish', () => {
     expect(num.innerHTML).toContain('2 hits · 25 m');
   });
 
-  it('installs the 90 ms kill hit-marker turn and plate rules in the HUD stylesheet', () => {
+  it('installs the 90 ms kill hit-marker turn, double-X kill ticks, headshot gold accent, and plate rules in the HUD stylesheet', () => {
     const style = document.getElementById('ds-hud-css')?.textContent ?? '';
     expect(style).toContain('animation: ds-hit-kill 90ms step-end both');
+    expect(style).toContain('.ds-hit.kill i::after');
+    expect(style).toContain('animation: ds-hit-double 90ms step-end both');
+    expect(style).toContain('.ds-hit.head i');
+    expect(style).toContain('background: var(--ds-gold)');
+    expect(style).toContain('.ds-hit.kill.head i { animation: ds-hit-head-kill 90ms step-end both; }');
     expect(style).toContain('.ds-center:empty { display: none; }');
     expect(style).toContain('.ds-dmgnum { --ds-ch: 8px;');
+  });
+
+  it('applies distinct hitmarker classes for body hits, headshots, kills, and headshot kills', () => {
+    const hit = root.one('ds-hit');
+    hud.hitMarker('hit');
+    expect(hit.className).toBe('ds-hit');
+    hud.hitMarker('headshot');
+    expect(hit.classList.contains('head')).toBe(true);
+    expect(hit.classList.contains('kill')).toBe(false);
+    hud.hitMarker('kill');
+    expect(hit.classList.contains('kill')).toBe(true);
+    expect(hit.classList.contains('head')).toBe(false);
+    hud.hitMarker('headshotKill');
+    expect(hit.classList.contains('kill')).toBe(true);
+    expect(hit.classList.contains('head')).toBe(true);
   });
 });

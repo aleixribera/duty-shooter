@@ -98,6 +98,7 @@ const PROFILES: Record<SoundEventName, Profile> = {
   killMarker: { ...ui, level: 1.15 },
   headshotMarker: { ...ui, cap: 3, level: 0.72 },
   headshotKill: { ...ui, cap: 3, level: 0.95 },
+  multiKill: { ...ui, cap: 2, level: 0.95 },
   // A Medal speaks over the kill confirm it came with; the end screen's two have the floor to themselves.
   medal: { ...ui, cap: 2, level: 0.9 },
   rankUp: { ...ui, cap: 1 },

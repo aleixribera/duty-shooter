@@ -1173,9 +1173,35 @@ export class Effects {
         color: new Color(0.3 + Math.random() * 0.08, 0.012, 0.012),
       });
     }
-    // The mist at the wound.
-    for (let i = 0; i < (heavy ? 3 : 2); i++) {
-      this.#blood.emit({ p: p.clone(), v: d.clone().multiplyScalar(0.5 + Math.random() * 0.9).add(new Vector3(0, 0.2, 0)), life: 0.4 + Math.random() * 0.2, size: 0.1, grow: 0.6, alpha: 0.5, drag: 3.5, sun, color: new Color(0.34, 0.03, 0.03) });
+    // The mist at the wound: a headshot throws a fuller, slightly brighter plume so it reads past 20 m against dark interiors and foliage.
+    for (let i = 0; i < (heavy ? 4 : 2); i++) {
+      this.#blood.emit({
+        p: p.clone(),
+        v: d.clone().multiplyScalar(0.5 + Math.random() * 0.9).add(new Vector3((Math.random() - 0.5) * 0.35, 0.2 + Math.random() * 0.15, (Math.random() - 0.5) * 0.35)),
+        life: (heavy ? 0.48 : 0.4) + Math.random() * 0.2,
+        size: heavy ? 0.15 : 0.11,
+        grow: heavy ? 0.85 : 0.6,
+        alpha: heavy ? 0.68 : 0.56,
+        drag: 3.5,
+        sun,
+        color: heavy ? new Color(0.46, 0.045, 0.035) : new Color(0.36, 0.03, 0.03),
+      });
+    }
+    // Headshot helmet-spark burst: brief, tight warm-amber streaks + core glint that cut through shadow and foliage past 20 m without looking like confetti.
+    if (heavy) {
+      this.#flames.emit({ p: p.clone(), life: 0.055, size: 0.14, grow: 1.4, alpha: 0.65, color: new Color(1, 0.82, 0.45) });
+      for (let i = 0; i < 6; i++) {
+        const spray = new Vector3((Math.random() - 0.5) * 2.6, 0.6 + Math.random() * 2.2, (Math.random() - 0.5) * 2.6);
+        this.#sparks.emit({
+          p: p.clone(),
+          v: d.clone().multiplyScalar(-1.2 - Math.random() * 2.2).add(spray),
+          life: 0.09 + Math.random() * 0.07,
+          size: 0.014 + Math.random() * 0.008,
+          gravity: 8,
+          drag: 2.2,
+          color: new Color(1, 0.78 + Math.random() * 0.14, 0.36),
+        });
+      }
     }
     // A splat on whatever is behind the target.
     const end: Vec3 = [point[0] + d.x * 2.5, point[1] + d.y * 2.5 - 0.4, point[2] + d.z * 2.5];

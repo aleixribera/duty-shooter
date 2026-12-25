@@ -2566,7 +2566,9 @@ export class Game {
         this.#keeper.score(e.lines);
         const entry = scoreFeedEntry(e.lines, (id) => driver.nameOf(id));
         this.hud.score(entry);
-        if (entry.medal !== null) this.#play('medal');
+        const multi = e.lines.some((l) => l.reason === 'multiKill') ? 1 : e.lines.some((l) => l.reason === 'tripleKill') ? 0.65 : e.lines.some((l) => l.reason === 'doubleKill') ? 0.3 : 0;
+        if (multi > 0) this.#play('multiKill', { intensity: multi });
+        else if (entry.medal !== null) this.#play('medal');
         // A seat put Downed is confirmed as a kill is: the hit that did it was not a killing one.
         if (e.lines.some((line) => line.reason === 'down')) this.#play('killMarker');
         break;
