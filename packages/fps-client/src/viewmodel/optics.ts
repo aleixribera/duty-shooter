@@ -31,7 +31,8 @@ export interface SightWindowSpec {
 }
 
 export const OPTICS: Readonly<Record<OpticId, OpticSpec>> = {
-  reflex: { url: new URL('./assets/reflex.glb', import.meta.url).href, axis: 0.032, rear: 0.006, eyeRelief: 0.07 },
+  // Held at rifle red-dot eye relief (13.5 cm) so the window sits crisp and open (~22% of screen height) without crowding the centre or overlapping damage readouts (PLAN item 6, review 14h).
+  reflex: { url: new URL('./assets/reflex.glb', import.meta.url).href, axis: 0.032, rear: 0.006, eyeRelief: 0.135 },
   // The reticle's plane is in the eyepiece just past the eyecup (RY -0.0285 in optics.py), the window 0.6 mm beyond it;
   // the bore there is BORE (0.0135), the window a hair wider so its rim hides in the wall. So near the eye, the clear
   // picture fills the eyepiece instead of a small circle down a dark tube (review 2026-11-14b, the Prism tunnel).

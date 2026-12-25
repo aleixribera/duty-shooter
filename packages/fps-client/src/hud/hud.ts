@@ -62,13 +62,19 @@ const CSS = `
 .ds-ammo .nade.none { color: var(--ds-text-3); opacity: 0.45; }
 .ds-ammo .nade.cook { color: var(--ds-alert); }
 .ds-ammo .nade.tac.cook { color: var(--ds-light); }
-.ds-scope { position: absolute; inset: 0; display: none; background: radial-gradient(circle at center, transparent 0, transparent 38vmin, var(--ds-shadow) 38.3vmin, var(--ds-black) 39vmin); }
+.ds-scope { position: absolute; inset: 0; display: none; background: radial-gradient(circle at center, transparent 0, transparent 31vmin, rgba(0, 0, 0, 0.14) 35.8vmin, rgba(0, 0, 0, 0.52) 37.7vmin, var(--ds-shadow) 38.4vmin, var(--ds-black) 39.2vmin); }
 .ds-scope i { position: absolute; background: var(--ds-black); }
-.ds-scope i.h { left: calc(50% - 38vmin); right: calc(50% - 38vmin); top: calc(50% - 1px); height: 2px; }
-.ds-scope i.v { top: calc(50% - 38vmin); bottom: calc(50% - 38vmin); left: calc(50% - 1px); width: 2px; }
-.ds-scope i.h.thick { left: calc(50% - 38vmin); right: calc(50% + 8vmin); height: 5px; top: calc(50% - 2.5px); }
-.ds-scope i.h.thick.r { left: calc(50% + 8vmin); right: calc(50% - 38vmin); }
-.ds-scope i.v.thick { top: calc(50% + 8vmin); bottom: calc(50% - 38vmin); width: 5px; left: calc(50% - 2.5px); }
+.ds-scope i.h { left: calc(50% - 38vmin); right: calc(50% - 38vmin); top: calc(50% - 0.5px); height: 1px; opacity: 0.9; }
+.ds-scope i.v { top: calc(50% - 38vmin); bottom: calc(50% - 38vmin); left: calc(50% - 0.5px); width: 1px; opacity: 0.9; }
+.ds-scope i.h.thick { left: calc(50% - 38vmin); right: calc(50% + 9vmin); height: 4px; top: calc(50% - 2px); opacity: 1; }
+.ds-scope i.h.thick.r { left: calc(50% + 9vmin); right: calc(50% - 38vmin); }
+.ds-scope i.v.thick { top: calc(50% + 9vmin); bottom: calc(50% - 38vmin); width: 4px; left: calc(50% - 2px); opacity: 1; }
+.ds-scope i.tick-v { left: calc(50% - 0.9vmin); width: 1.8vmin; height: 1px; opacity: 0.85; }
+.ds-scope i.tick-v.t1 { top: calc(50% + 3vmin); }
+.ds-scope i.tick-v.t2 { top: calc(50% + 6vmin); width: 2.6vmin; left: calc(50% - 1.3vmin); }
+.ds-scope i.tick-h { top: calc(50% - 0.8vmin); height: 1.6vmin; width: 1px; opacity: 0.85; }
+.ds-scope i.tick-h.l1 { left: calc(50% - 4.5vmin); }
+.ds-scope i.tick-h.r1 { left: calc(50% + 4.5vmin); }
 .ds-ammo .bar, .ds-health .bar { position: relative; height: 5px; background: var(--ds-track); margin-top: 10px; overflow: hidden; }
 .ds-health .bar::after { content: ''; position: absolute; inset: 0; background: repeating-linear-gradient(90deg, transparent 0 calc(10% - 2px), var(--ds-scrim) calc(10% - 2px) 10%); }
 .ds-ammo .bar { width: 180px; margin-left: auto; }
@@ -194,11 +200,12 @@ const CSS = `
 .ds-center:empty { display: none; }
 @media (max-width: 640px) { .ds-center { top: 28%; padding: 10px 18px 12px; font-size: var(--ds-type-body); } }
 @media (max-height: 520px) { .ds-center { top: 32%; padding: 8px 16px 10px; font-size: var(--ds-type-body); line-height: 1.3; } }
-.ds-overlay { position: absolute; left: calc(var(--ds-gutter) + var(--ds-safe-l)); bottom: calc(132px + var(--ds-safe-b)); padding: 10px 12px; font-size: var(--ds-type-small); display: grid; grid-template-columns: auto auto; gap: 2px 14px; align-items: center; }
+.ds-overlay { position: absolute; left: calc(var(--ds-gutter) + var(--ds-safe-l)); bottom: calc(156px + var(--ds-safe-b)); padding: 10px 12px; font-size: var(--ds-type-small); display: grid; grid-template-columns: auto auto; gap: 2px 14px; align-items: center; }
 .ds-overlay canvas { grid-column: 1 / 3; margin-top: 4px; background: var(--ds-shadow-lo); }
 /* The empty box under the readouts says what will be drawn in it. */
 .ds-overlay .k.trace { grid-column: 1 / 3; margin-top: 6px; }
 .ds-overlay .k { color: var(--ds-text-2); font-size: var(--ds-type-small); }
+@media (max-width: 720px) { .ds-overlay { top: calc(16px + var(--ds-safe-t)); bottom: auto; padding: 6px 10px; gap: 1px 10px; } .ds-overlay .k.trace, .ds-overlay canvas { display: none; } }
 .ds-board { position: absolute; z-index: 2; left: 50%; top: calc(142px + var(--ds-safe-t)); max-height: calc(100vh - 332px); overflow: hidden; transform: translateX(-50%); width: min(920px, calc(100vw - 64px)); padding: 0; display: none; --ds-fill: var(--ds-plate-solid); text-shadow: none; animation: ds-fade 100ms ease-out; }
 .ds-hud.boarded .ds-feed, .ds-hud.boarded .ds-round, .ds-hud.boarded .ds-center, .ds-hud.boarded .ds-prompt { visibility: hidden; }
 .ds-board > header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 4px 16px; padding: 14px 20px 12px; border-bottom: 1px solid var(--ds-line); }
@@ -648,7 +655,7 @@ export class Hud {
       return e;
     };
     this.root = el('div', 'ds-hud ds-ui', parent);
-    this.#scope = el('div', 'ds-scope', this.root, '<i class="h"></i><i class="v"></i><i class="h thick"></i><i class="h thick r"></i><i class="v thick"></i>');
+    this.#scope = el('div', 'ds-scope', this.root, '<i class="h"></i><i class="v"></i><i class="h thick"></i><i class="h thick r"></i><i class="v thick"></i><i class="tick-v t1"></i><i class="tick-v t2"></i><i class="tick-h l1"></i><i class="tick-h r1"></i>');
     this.#vignette = el('div', 'ds-vignette', this.root);
     this.#blind = el('div', 'ds-blind', this.root);
     this.#allies = new AllyTagsView(this.root);

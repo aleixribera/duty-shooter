@@ -101,7 +101,7 @@ export const KIT_RIGS: Readonly<Record<KitId, KitRig>> = {
     // back face stood a few pixels under the bead and hid the lower half of whatever stood on it; held up, the gun
     // tips 2.1 degrees and the receiver drops about 3 degrees under the bead, the rib running up to it, as the pump
     // guns of well-loved shooters show it aimed.
-    rearSight: [0, 0.071, 0.03],
+    rearSight: [0, 0.074, 0.03],
     frontSight: [0, 0.0456, -0.658],
     eyeRelief: 0.2,
     muzzle: [0, 0.022, -0.67],
@@ -109,7 +109,7 @@ export const KIT_RIGS: Readonly<Record<KitId, KitRig>> = {
     loadingPort: [0, -0.028, -0.085],
     hip: [0.13, -0.15, -0.43],
     travel: 0.09,
-    kick: 2.2,
+    kick: 1.65,
   },
   sniper: {
     url: asset('sniper'),
@@ -122,7 +122,7 @@ export const KIT_RIGS: Readonly<Record<KitId, KitRig>> = {
     magGrab: [-0.016, -0.025, 0],
     hip: [0.13, -0.15, -0.43],
     travel: 0.075,
-    kick: 2.6,
+    kick: 1.8,
   },
   lmg: {
     url: asset('lmg'),
@@ -147,15 +147,15 @@ export const KIT_RIGS: Readonly<Record<KitId, KitRig>> = {
     url: asset('dmr'),
     right: { pos: [0.019, -0.075, 0.036], normal: [-1, 0, 0], wrist: [0.15, -0.25, 0.95] },
     left: { pos: [-0.006, -0.0245, -0.24], normal: [0, 1, 0], wrist: [-0.819, 0, 0.574] },
-    // The optic's axis at its rear rim: the eye sits close behind it and looks down the open tube at the chevron.
+    // The optic's axis at its rear rim: the eye sits behind it at 13 cm for a clean 2.2x sight window with peripheral awareness.
     rearSight: [0, 0.0892, 0.03],
-    eyeRelief: 0.11,
+    eyeRelief: 0.13,
     muzzle: [0, 0.03, -0.7],
     ejectionPort: [0.019, 0.03, -0.06],
     magGrab: [-0.014, -0.065, -0.005],
     hip: [0.13, -0.155, -0.42],
     travel: 0.06,
-    kick: 1.5,
+    kick: 1.15,
     cycle: 0.09,
   },
   burst: {

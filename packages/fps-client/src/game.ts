@@ -210,7 +210,7 @@ function foleyCues(self: PlayerOutput): readonly (readonly [number, SoundEventNa
 }
 
 /** How hard each gun kicks the camera, against the M4A1's 1. */
-const CAMERA_KICK: Readonly<Record<WeaponId, number>> = { m4a1: 1, smg: 0.7, pistol: 0.9, shotgun: 2.6, sniper: 3, lmg: 0.85, dmr: 1.8, burst: 0.8, revolver: 2 };
+const CAMERA_KICK: Readonly<Record<WeaponId, number>> = { m4a1: 1, smg: 0.7, pistol: 0.9, shotgun: 1.8, sniper: 1.5, lmg: 0.85, dmr: 1.2, burst: 0.8, revolver: 2 };
 
 /** Each sound trap's sound (ticket 72). */
 const TRAP_SOUNDS: Readonly<Record<TrapKind, SoundEventName>> = { birds: 'trapBirds', metal: 'trapMetal', gravel: 'trapGravel' };
@@ -2373,7 +2373,11 @@ export class Game {
           this.#viewmodel.fire();
           this.#effects.flash(this.#viewFlash, e.weapon, e.muzzle);
           const kick = CAMERA_KICK[e.weapon];
-          this.#camera.kick(0.35 * kick, (Math.random() - 0.5) * 0.25 * kick, (Math.random() - 0.5) * 0.6 * kick);
+          // Scale visual camera shake inversely with sqrt(zoom) while aimed so magnified scopes don't amplify shake across the lens.
+          const self = this.#cur;
+          const zoom = self && self.weapon.ads > 0.5 ? heldRow(self).handling.zoom.value : 1;
+          const zScale = 1 / Math.sqrt(Math.max(1, zoom));
+          this.#camera.kick(0.35 * kick * zScale, (Math.random() - 0.5) * 0.25 * kick * zScale, (Math.random() - 0.5) * 0.6 * kick * zScale);
           this.#rumble(shotRumble(kick));
           const muzzle = this.#viewToWorld(this.#viewmodel.muzzle);
           this.#effects.shot(muzzle, e.direction, e.weapon, e.muzzle, e.origin);

@@ -159,4 +159,19 @@ describe('rail optics (ticket 19)', () => {
     expect(m4.root.getObjectByName('frontSightPost')).toBeTruthy();
     m4.dispose();
   });
+
+  // Review 2026-11-14h: the reflex housing filled ~51% of screen height at 7 cm eye relief and overlapped damage text.
+  it('the reflex, aimed: its housing stays compact and open on screen without crowding the centre', async () => {
+    const scene = await load('reflex');
+    const { axis, rear, eyeRelief } = OPTICS.reflex;
+    const box = new Box3().setFromObject(scene);
+    const halfWidth = Math.max(Math.abs(box.min.x), Math.abs(box.max.x));
+    const topAboveAxis = box.max.y - axis;
+    const halfFovTan = Math.tan((44 / 2) * (Math.PI / 180));
+    // At default aimed viewmodel FOV (44 deg), the hood's top stays well inside the middle third of the screen.
+    expect((topAboveAxis / eyeRelief) / halfFovTan).toBeLessThan(0.32);
+    // Horizontal half-footprint (including the right-side clamp bolt) stays well clear of the right-side damage numbers.
+    expect((halfWidth / eyeRelief) / (halfFovTan * (16 / 9))).toBeLessThan(0.22);
+    expect(rear + eyeRelief).toBeGreaterThan(0.12);
+  });
 });

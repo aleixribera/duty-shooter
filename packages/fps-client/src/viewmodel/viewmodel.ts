@@ -980,7 +980,7 @@ export class Viewmodel {
     );
     const hipRot = 1 - ads;
     this.#pivot.rotation.set(
-      HIP_ROT.x * hipRot + this.#aimPitch * ads + (r[0] ?? 0) * actionWeight + (sprintR[0] ?? 0) * sprint + this.#kickPitch.value * 0.02 * (1 - ads * 0.5) + m.r[0],
+      HIP_ROT.x * hipRot + this.#aimPitch * ads + (r[0] ?? 0) * actionWeight + (sprintR[0] ?? 0) * sprint + this.#kickPitch.value * 0.02 * (1 - ads * 0.72) + m.r[0],
       HIP_ROT.y * hipRot + (r[1] ?? 0) * actionWeight + (sprintR[1] ?? 0) * sprint + this.#kickYaw.value * 0.01 + m.r[1],
       HIP_ROT.z * hipRot + (r[2] ?? 0) * actionWeight + (sprintR[2] ?? 0) * sprint + m.r[2],
       'YXZ',
