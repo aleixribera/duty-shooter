@@ -13,11 +13,12 @@ describe('Switchyard: bots on their own', () => {
     expect(r.rounds).toBeGreaterThanOrEqual(1);
   }, 240_000);
 
-  it('play 3v3 Charge to the end: the charge gets planted, and rounds go both ways', () => {
-    const { ended, plants, rounds } = chargeToEnd(yard);
-    const log = JSON.stringify({ plants, rounds });
-    expect(ended, log).toBe(true);
-    expect(plants, log).toBeGreaterThan(0);
+  it('play 3v3 and 6v6 Charge to the end: the charge gets planted, and rounds go both ways', () => {
+    const matches = [3, 6].map((size) => ({ size, ...chargeToEnd(yard, size) }));
+    const log = JSON.stringify(matches.map(({ size, ended, plants, rounds }) => ({ size, ended, plants, rounds })));
+    for (const match of matches) expect(match.ended, log).toBe(true);
+    expect(matches.reduce((n, m) => n + m.plants, 0), log).toBeGreaterThan(0);
+    const rounds = matches.flatMap((m) => m.rounds);
     expect(rounds.some((r) => r.winner === r.attackers), log).toBe(true);
     expect(rounds.some((r) => r.winner !== r.attackers), log).toBe(true);
   }, 300_000);
