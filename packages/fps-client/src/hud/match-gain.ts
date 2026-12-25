@@ -46,12 +46,12 @@ export const MATCH_GAIN_CSS = `
 .ds-gain .tasks { display: flex; flex-wrap: wrap; gap: 4px 22px; font-size: var(--ds-type-small); color: var(--ds-text-2); }
 .ds-gain .tasks > div { display: flex; gap: 8px; min-width: 0; }
 .ds-gain .tasks b { color: var(--ds-text); font-weight: 700; white-space: nowrap; }
-/* A gun the match opened: lit, with its Equip button. */
+/* A gun the match opened: lit reward plate, with its Equip button reset to its own unlit plate (DESIGN.md). */
 .ds-gain .unlocks { display: flex; flex-direction: column; gap: 6px; }
-.ds-gain .unlocks > div { display: flex; align-items: center; gap: 12px; }
+.ds-gain .unlocks > div { display: flex; align-items: center; gap: 12px; --ds-ch: 10px; padding: 8px 12px 8px 14px; }
 .ds-gain .unlocks b { font-family: var(--ds-font-display); font-size: var(--ds-type-heading); color: var(--ds-light); text-shadow: 0 0 22px var(--ds-light-glow); text-transform: uppercase; }
-.ds-gain .unlocks .ds-btn { margin-left: auto; pointer-events: auto; }
-.ds-gain .unlocks .equipped { margin-left: auto; font-size: var(--ds-type-small); color: var(--ds-text-2); }
+.ds-gain .unlocks .ds-btn { margin-left: auto; pointer-events: auto; --ds-edge: var(--ds-plate-edge); --ds-edge-w: 1px; --ds-fill: var(--ds-plate); filter: none; }
+.ds-gain .unlocks .equipped { margin-left: auto; font-size: var(--ds-type-small); font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ds-text); }
 @keyframes ds-gain-fill { from { transform: scaleX(var(--from)); } }
 @keyframes ds-gain-up { 0% { transform: scaleX(var(--from)); } ${CROSS * 100}% { transform: scaleX(1); } ${CROSS * 100 + 0.01}% { transform: scaleX(0); } 100% { transform: scaleX(var(--to)); } }
 @keyframes ds-gain-word { from { opacity: 0; transform: translateX(-6px); } }
@@ -120,7 +120,7 @@ export function matchGainHtml(cells: readonly (readonly [string, string])[], gai
     // Each gun the match opened, and (where the screen can take a press) a button that puts it in the loadout.
     const button = (id: WeaponId) =>
       !equip ? '' : equip.equipped.has(id) ? '<span class="equipped">Equipped</span>' : `<button type="button" class="ds-btn" data-equip="${id}"><i class="ds-kbd key">E</i><i class="ds-kbd pad">▼</i>Equip</button>`;
-    html += `<div class="unlocks">${gain.unlocks.map((id) => `<div><span class="ds-label">Unlocked</span><b>${escape(STATS.weapons[id].traits.name)}</b>${button(id)}</div>`).join('')}</div>`;
+    html += `<div class="unlocks">${gain.unlocks.map((id) => `<div class="ds-plate is-lit"><span class="ds-label">Unlocked</span><b>${escape(STATS.weapons[id].traits.name)}</b>${button(id)}</div>`).join('')}</div>`;
   }
   return html;
 }

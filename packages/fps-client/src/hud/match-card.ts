@@ -1,8 +1,9 @@
+import type { WeaponId } from '@duty-shooter/fps-core';
 import { figure, type MatchGain } from '../profile/model';
 import { mapPoint, type MapBounds } from '../ui/island-map';
 import { ordinal } from '../ui/model';
 import { clockOf, type MatchCard } from '../ui/recap';
-import { escapeHtml as escape } from '../ui/theme';
+import { escapeHtml as escape, patchHtml } from '../ui/theme';
 import { matchGainHtml } from './match-gain';
 
 /**
@@ -87,8 +88,8 @@ function matchCardFactsHtml(s: MatchCardState): string {
 }
 
 /** What the match paid, under the facts: the Score, the XP, the Rank bar and the Challenges it moved. Empty until the match is banked. */
-function matchCardGainHtml(s: MatchCardState): string {
-  return s.gain ? matchGainHtml([['Score', figure(s.score ?? s.gain.score)]], s.gain) : '';
+function matchCardGainHtml(s: MatchCardState, equip?: { readonly equipped: ReadonlySet<WeaponId> }): string {
+  return s.gain ? matchGainHtml([['Score', figure(s.score ?? s.gain.score)]], s.gain, equip) : '';
 }
 
 export class MatchCardView {
@@ -100,15 +101,21 @@ export class MatchCardView {
   #gainHtml = '';
   readonly #canvas: HTMLCanvasElement;
   readonly #island: () => CardIsland | null;
+  readonly #onEquip: ((id: WeaponId) => void) | null;
   #html = '';
   /** The card the island was last drawn for. */
   #drawn: MatchCard | null = null;
   #width = 0;
 
-  constructor(parent: HTMLElement, island: () => CardIsland | null) {
+  constructor(parent: HTMLElement, island: () => CardIsland | null, onEquip: ((id: WeaponId) => void) | null = null) {
     this.#island = island;
+    this.#onEquip = onEquip;
     this.#root = document.createElement('div');
     this.#root.className = 'ds-card';
+    this.#root.addEventListener('click', (e) => {
+      const equip = (e.target as HTMLElement).closest<HTMLElement>('[data-equip]')?.dataset['equip'] as WeaponId | undefined;
+      if (equip) this.#onEquip?.(equip);
+    });
     const facts = document.createElement('div');
     facts.className = 'facts';
     this.#facts = document.createElement('div');
@@ -133,7 +140,7 @@ export class MatchCardView {
     return this.#root.classList.contains('on');
   }
 
-  update(s: MatchCardState | null): void {
+  update(s: MatchCardState | null, equip?: { readonly equipped: ReadonlySet<WeaponId> }): void {
     this.#root.classList.toggle('on', s !== null);
     if (!s) {
       this.#drawn = null;
@@ -141,9 +148,10 @@ export class MatchCardView {
     }
     const html = matchCardFactsHtml(s);
     if (html !== this.#html) this.#facts.innerHTML = this.#html = html;
-    const gain = matchCardGainHtml(s);
+    const gain = matchCardGainHtml(s, equip);
     if (gain !== this.#gainHtml) {
-      this.#gain.innerHTML = this.#gainHtml = gain;
+      this.#gainHtml = gain;
+      patchHtml(this.#gain, gain);
       this.#root.classList.toggle('gained', gain !== '');
     }
     if (this.#next.textContent !== s.next) this.#next.textContent = s.next;

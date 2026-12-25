@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Score, ScoreLine } from '@duty-shooter/fps-core';
-import { matchGainHtml } from '../src/hud/match-gain';
+import { HINT_LINE_CSS } from '../src/hud/hint-line';
+import { MATCH_GAIN_CSS, matchGainHtml } from '../src/hud/match-gain';
 import { KILL_BEATS, SCORE_FEED_CSS, ScoreFeed, scoreFeedEntry } from '../src/hud/score-feed';
 import { installFakeDom } from './helpers/fake-dom';
 import { MatchTracker, applyMatch, emptyProfile, rankFloor, type MatchRecord } from '../src/profile';
@@ -156,13 +157,16 @@ describe('the "Your match" strip', () => {
     for (const c of gain.challenges) expect(html).toContain(c.text);
   });
 
-  it('names a gun the match opened, with an Equip it button where the screen takes a press, and Equipped once pressed (PLAN item 7)', () => {
+  it('names a gun the match opened on a lit Backlit plate, with an Equip it button where the screen takes a press, and Equipped once pressed (PLAN item 7)', () => {
     const { gain } = applyMatch({ ...emptyProfile(), xp: rankFloor(4) - 10 }, match({ score: 300 }), '2026-03-01');
     expect(gain.unlocks).toEqual(['burst']);
+    expect(matchGainHtml([], gain)).toContain('class="ds-plate is-lit"');
     expect(matchGainHtml([], gain)).toContain('<b>Trident 5.56</b>');
     expect(matchGainHtml([], gain)).not.toContain('data-equip');
     expect(matchGainHtml([], gain, { equipped: new Set() })).toContain('data-equip="burst"');
     expect(matchGainHtml([], gain, { equipped: new Set(['burst']) })).toContain('Equipped');
+    expect(MATCH_GAIN_CSS).toContain('--ds-edge: var(--ds-plate-edge)');
+    expect(HINT_LINE_CSS).toContain('bottom: calc(164px + var(--ds-safe-b))');
   });
 
   it("shows each gun's Mastery the match moved, most kills first, lit with the slot it opened when a level is reached (PLAN item 7)", () => {

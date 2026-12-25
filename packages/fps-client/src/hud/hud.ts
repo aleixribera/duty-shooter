@@ -14,7 +14,7 @@ import type { HintLine } from '../hints';
 import { figure, medalName, type MatchGain } from '../profile/model';
 import { RECAP_CSS, recapHtml, type Recap } from '../ui/recap';
 import { END_REASONS, MODE_NAMES, TEAMS, endSummary, goalLine, matchBar, mvpOf, ordinal, scoreboard, type BoardRow, type Rival, type RosterCard } from '../ui/model';
-import { escapeHtml as escape, icon, installTheme } from '../ui/theme';
+import { escapeHtml as escape, icon, installTheme, patchHtml } from '../ui/theme';
 import { placement, type VictoryCard } from '../ui/royale';
 import { RoyaleHud, type IslandMapSource, type RoyaleHudState } from './royale-hud';
 import { PingMarks, placePings, type PingScreenMark } from './ping-marks';
@@ -220,7 +220,7 @@ const CSS = `
 .ds-board .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
 .ds-board .cols.one { grid-template-columns: 1fr; }
 /* A phone: the board starts under the Battle Royale stack and runs to just over the health and ammo. One column. */
-@media (max-width: 640px) { .ds-board { width: calc(100vw - 24px); max-height: calc(100vh - var(--ds-brstack-foot, 150px) - 170px); } .ds-board .cols { grid-template-columns: minmax(0, 1fr); padding: 12px 14px 14px; gap: 14px; } .ds-board > header { padding: 12px 14px 10px; } .ds-hud.royale .ds-board { top: calc(var(--ds-brstack-foot, 150px) + 8px); } }
+@media (max-width: 640px) { .ds-board { width: calc(100vw - 24px); max-height: calc(100vh - var(--ds-brstack-foot, 150px) - 170px); } .ds-board.end { bottom: calc(16px + var(--ds-safe-b)); max-height: max(120px, calc(100vh - var(--ds-end-foot, 360px) - 28px - var(--ds-safe-b))); } .ds-board .cols { grid-template-columns: minmax(0, 1fr); padding: 12px 14px 14px; gap: 14px; } .ds-board > header { padding: 12px 14px 10px; } .ds-hud.royale .ds-board { top: calc(var(--ds-brstack-foot, 150px) + 8px); } }
 /* A side: its name and total over its rows, a bar in the team's colour at its left edge. */
 .ds-board h3 { font-family: var(--ds-font-display); margin: 0 0 6px; padding: 6px 10px 6px 14px; display: flex; justify-content: space-between; align-items: center; font-size: var(--ds-type-heading); font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; box-shadow: inset 4px 0 0 currentColor; }
 .ds-board h3 > span:first-child { color: var(--ds-text); }
@@ -310,7 +310,7 @@ const CSS = `
 @media (max-width: 640px) { .ds-recap { left: calc(var(--ds-gutter) + var(--ds-safe-l)); bottom: calc(206px + var(--ds-safe-b)); min-width: 0; padding: 8px 12px; } .ds-recap .who b { font-size: var(--ds-type-body); } .ds-recap .nums b { font-size: var(--ds-type-body); } }
 .ds-toast { position: absolute; left: 50%; bottom: calc(128px + var(--ds-safe-b)); transform: translateX(-50%); width: max-content; max-width: min(560px, calc(100vw - 32px)); box-sizing: border-box; --ds-ch: 10px; --ds-fill: var(--ds-plate-solid); padding: 10px 18px; font-size: var(--ds-type-body); line-height: 1.4; opacity: 0; transition: opacity 300ms; text-shadow: none; }
 /* A phone: the toast runs the width, two lines at most, and the recap stands above it rather than under it. */
-@media (max-width: 640px) { .ds-toast { width: calc(100vw - 24px); padding: 8px 12px 8px 16px; font-size: var(--ds-type-body); } }
+@media (max-width: 640px) { .ds-toast { bottom: calc(164px + var(--ds-safe-b)); width: calc(100vw - 24px); padding: 8px 12px 8px 16px; font-size: var(--ds-type-body); } }
 `;
 
 export interface HudState {
@@ -596,6 +596,7 @@ export class Hud {
   readonly #endRandom: HTMLDivElement;
   readonly #endNext: HTMLDivElement;
   #endFoot = -1;
+  #endSize = '';
   readonly #zones: HTMLDivElement;
   readonly #markers = new Map<string, HTMLDivElement>();
   readonly #charge: HTMLDivElement;
@@ -725,7 +726,7 @@ export class Hud {
     this.#hint.hidden = true;
     this.#royale = new RoyaleHud(this.root, null);
     this.#recap = el('div', 'ds-recap ds-plate', this.root);
-    this.#card = new MatchCardView(this.root, () => this.#royale.picture());
+    this.#card = new MatchCardView(this.root, () => this.#royale.picture(), (id) => void this.equip(id));
     this.#pings = new PingMarks(this.root);
   }
 
@@ -1082,7 +1083,7 @@ export class Hud {
     this.#updateRevive(self, state.action ?? null);
     this.#royale.update(royale);
     this.#royale.victory(state.victory ?? null);
-    this.#card.update(state.matchCard ?? null);
+    this.#card.update(state.matchCard ?? null, this.onEquip ? { equipped: this.#equipped } : undefined);
     const recap = state.recap ?? null;
     this.#style(this.#recap, 'display', recap ? '' : 'none');
     if (recap) this.#set(this.#recap, recapHtml(recap));
@@ -1351,7 +1352,7 @@ export class Hud {
         ? // A Battle Royale's result is the place: it leads.
           [['Place', `${ordinal(place.place)}<small> / ${place.of} Squads</small>`], ['Score', figure(y.score)], ['Kills', String(y.kills)]]
         : [['Score', figure(y.score)], ['Kills', String(y.kills)], ['Deaths', String(y.deaths)], ['Assists', String(y.assists)], ['Place', `${ordinal(y.place)}<small> / ${y.of}</small>`]];
-    changed = this.#set(this.#endMine, cells.length > 0 ? `<span class="ds-label">Your match</span>${matchGainHtml(cells, state.gain ?? null, this.onEquip ? { equipped: this.#equipped } : undefined)}` : '') || changed;
+    changed = this.#patch(this.#endMine, cells.length > 0 ? `<span class="ds-label">Your match</span>${matchGainHtml(cells, state.gain ?? null, this.onEquip ? { equipped: this.#equipped } : undefined)}` : '') || changed;
     // A random next match comes in place of the lobby at every match's end, lit, until the host's press turns it off
     // (ticket 115, PLAN item 9b); everyone sees whether it is on. Play again stays, unlit while the random match is on.
     const random = s.lobby?.random === true;
@@ -1375,8 +1376,10 @@ export class Hud {
     }
     changed = this.#set(this.#endNext, html) || changed;
     // How far down the end panel comes, for the board that stands under it: measured when the panel changed (its
-    // countdown, once a second), and until it has a size at all.
-    if (!changed && this.#endFoot > 0) return;
+    // countdown, once a second), when the viewport resized, and until it has a size at all.
+    const size = `${this.root.clientWidth}x${this.root.clientHeight}`;
+    if (!changed && this.#endFoot > 0 && size === this.#endSize) return;
+    this.#endSize = size;
     const foot = Math.round(this.#end.getBoundingClientRect().bottom);
     if (foot > 0 && foot !== this.#endFoot) this.root.style.setProperty('--ds-end-foot', `${(this.#endFoot = foot)}px`);
   }
@@ -1389,6 +1392,18 @@ export class Hud {
     if (this.#html.get(el) === html) return false;
     this.#html.set(el, html);
     el.innerHTML = html;
+    return true;
+  }
+
+  /**
+   * Patches an element's DOM in place only when its markup changed: clicking Equip
+   * swaps the button for "Equipped" without recreating the Rank/Mastery bars or
+   * restarting their fill animations.
+   */
+  #patch(el: HTMLElement, html: string): boolean {
+    if (this.#html.get(el) === html) return false;
+    this.#html.set(el, html);
+    patchHtml(el, html);
     return true;
   }
 

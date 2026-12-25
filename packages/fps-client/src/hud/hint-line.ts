@@ -18,7 +18,7 @@ export const HINT_LINE_CSS = `
 .ds-hintline kbd { display: inline-flex; align-items: center; justify-content: center; min-width: 26px; height: 26px; padding: 0 7px; box-sizing: border-box; border: 1px solid var(--ds-line-2); border-bottom-width: 2px; border-radius: 3px; background: var(--ds-tint); font: 700 var(--ds-type-small) var(--ds-font); letter-spacing: 0.04em; color: var(--ds-text); }
 .ds-hintline kbd.g { border-radius: 13px; border-bottom-width: 1px; padding: 0 4px; }
 .ds-hintline kbd svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-@media (max-width: 640px) { .ds-hintline { width: calc(100vw - 24px); padding: 8px 12px 8px 16px; } }
+@media (max-width: 640px) { .ds-hintline { bottom: calc(164px + var(--ds-safe-b)); width: calc(100vw - 24px); padding: 8px 12px 8px 16px; } }
 /* A short screen (a phone on its side): the line drops below the crosshair's surroundings, between the corner readouts, or just over the touch plates. */
 @media (max-height: 520px) { .ds-hintline { bottom: calc(14px + var(--ds-safe-b)); padding: 6px 12px 6px 16px; font-size: var(--ds-type-small); } html.ds-touch .ds-hintline { bottom: calc(74px + var(--ds-safe-b)); } .ds-hintline kbd { min-width: 22px; height: 22px; } }
 `;
