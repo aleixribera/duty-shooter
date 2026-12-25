@@ -28,3 +28,10 @@ docs/design-audit/*/*.png
 
 # The changelog's releases, written from git by CI for the container build (apps/range/changelog/write.ts)
 apps/range/changelog.json
+
+# Scratch captures, frames, profiles, and build outputs (keeps tracked .scratch/ files intact)
+.scratch/**/*.jpg
+.scratch/**/*.png
+.scratch/**/*.mp4
+.scratch/**/*.cpuprofile
+.scratch/**/range-dist/
