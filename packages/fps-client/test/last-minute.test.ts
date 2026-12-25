@@ -3,6 +3,8 @@ import { STATS, blastDamage, type GrenadeOutput } from '@duty-shooter/fps-core';
 import { LAST_MINUTE, LAST_TEN, MatchClockView, clockClass, clockFace, fuseDrawn, matchClockHtml } from '../src/hud/match-clock';
 import { COUNTDOWN_CALLS, clockRan, clockSpeaks, colourDrain, countdownCall, countdownLine, countdownVoice, eased, lastMinuteLight, lastMinuteLighting, lastMinuteSky, lastTenBeat } from '../src/last-minute';
 import { LIGHTING, skyRadiance, type Lighting } from '../src/surfaces';
+import { DREAD_GRADE } from '../src/pipeline';
+import { VIEWMODEL_AMBIENT_FLOOR, viewmodelLightColors, viewmodelLightLevels } from '../src/viewmodel/viewmodel';
 import { GRENADE_WARNINGS_MOST, fuseBlink, grenadeWarnings, type WarnedPlayer } from '../src/hud/grenade-warnings';
 
 describe('the match clock', () => {
@@ -190,6 +192,32 @@ describe("the last minute's sky", () => {
     const end = lastMinuteLighting(dusk, 1);
     expect(luma(skyRadiance(up, end))).toBeLessThan(luma(skyRadiance(up, dusk)));
     expect(end.cloudCover).toBeLessThanOrEqual(0.85);
+  });
+
+  it('keeps the viewmodel and shadowed ground readable instead of crushing to black in the last 30 seconds (review 14h #2)', () => {
+    const at30 = lastMinuteLighting(LIGHTING, lastMinuteSky(lastMinuteLight(30)));
+    const at0 = lastMinuteLighting(LIGHTING, 1);
+    for (const lighting of [LIGHTING, at30, at0]) {
+      const colors = viewmodelLightColors(lighting);
+      expect(luma(colors.key)).toBeGreaterThanOrEqual(0.85);
+      expect(luma(colors.sky)).toBeGreaterThanOrEqual(0.85);
+      expect(luma(colors.rim)).toBeGreaterThanOrEqual(0.8);
+      // Still carries the red/amber warmth of the last minute on key light.
+      if (lighting !== LIGHTING) expect(colors.key[0]).toBeGreaterThan(colors.key[2]);
+    }
+    // Even in deep shade (sun=0, low probe ambient), the viewmodel keeps an ambient floor.
+    const deepShade = viewmodelLightLevels(0, 0.15);
+    const floorShade = viewmodelLightLevels(0, VIEWMODEL_AMBIENT_FLOOR);
+    expect(deepShade).toEqual(floorShade);
+    expect(deepShade.key).toBeGreaterThan(0.5);
+    expect(deepShade.fill).toBeGreaterThan(0.7);
+    expect(deepShade.env).toBeGreaterThan(0.4);
+    // Dread grade keeps a warm ember shadow floor and gentle shadow gamma / vignette.
+    expect(DREAD_GRADE.shadowFloor[0]).toBeGreaterThan(DREAD_GRADE.shadowFloor[1]);
+    expect(DREAD_GRADE.shadowFloor[1]).toBeGreaterThan(DREAD_GRADE.shadowFloor[2]);
+    expect(DREAD_GRADE.shadowFloor[0]).toBeGreaterThan(0.008);
+    expect(DREAD_GRADE.shadowGamma).toBeLessThanOrEqual(0.06);
+    expect(DREAD_GRADE.vignetteStrength).toBeLessThanOrEqual(0.2);
   });
 });
 

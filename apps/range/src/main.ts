@@ -7,7 +7,7 @@ import { STATS, createWorld, teamMode, type BotSkill, type LobbyPick, type ModeI
 import type { WebGPURenderer } from 'three/webgpu';
 import { CameraPath } from './bench';
 import { openBenchmarkPage, startBenchmarkOn, type BenchFrame } from './benchmark-run';
-import { BotSetup } from './bot-setup';
+import { BotSetup, botPreviewMap } from './bot-setup';
 import { ROYALE_STATUS, SEAT_KEY, findLobby, hasSeat, lobbyStatus, newLobbyCode, privateLobbyCode, serverWebSocketUrl } from './lobby-status';
 import { startLocalBots } from './local-bots';
 import { MapStore } from './map-store';
@@ -728,17 +728,22 @@ async function startGame(canvas: HTMLCanvasElement, status: HTMLElement, forceWe
   let botLobbyOpen = false;
   const botView = () => botSetup.view(settings.name);
   let settling: ReturnType<typeof setTimeout> | undefined;
-  /** The picked map gets ready behind the page once the picks settle, so that Start has nothing left to wait for. */
-  const followPick = () => {
+  /** The picked map switches in behind the setup page at once so the background matches the selected map (review 14h). */
+  const followPick = (immediate = false) => {
     clearTimeout(settling);
-    settling = setTimeout(() => {
+    const apply = () => {
       whenUp(() => {
-        const id = botSetup.mapId;
-        void load(id).bake.then(() => {
-          if (botLobbyOpen && !game.driver && id === asMapId(botSetup.state.map)) useMap(id);
-        });
+        const driver = game.driver;
+        const matchLive = driver !== null && !(driver instanceof engine!.BotMatchDriver && driver.over);
+        const next = botPreviewMap(botLobbyOpen, botSetup.mapId, mapId, matchLive);
+        if (!next) return;
+        if (driver) game.setDriver(null);
+        useMap(next);
+        void load(next).bake;
       });
-    }, 350);
+    };
+    if (immediate) apply();
+    else settling = setTimeout(apply, 50);
   };
   /** Bot Match's picks played: the loading screen, then the match. */
   const startBotMatch = () => {
@@ -758,13 +763,13 @@ async function startGame(canvas: HTMLCanvasElement, status: HTMLElement, forceWe
     menu.hide();
     lobbyPage.invite = null;
     lobbyPage.show(botView());
-    followPick();
+    followPick(true);
     void routesOf(botSetup.mapId);
   };
   const pickBots = (picks: LobbyPick) => {
     botSetup.pick(picks);
     if (picks.map) {
-      followPick();
+      followPick(false);
       void routesOf(botSetup.mapId);
     }
     lobbyPage.show(botView());
@@ -837,6 +842,7 @@ async function startGame(canvas: HTMLCanvasElement, status: HTMLElement, forceWe
       game.overviewOnly = true;
       game.hud.visible = false;
       lobbyPage.invite = null;
+      followPick(true);
     }
     if (botLobbyOpen) {
       lobbyPage.show(botView());

@@ -31,8 +31,15 @@ export class FakeElement {
   width = 0;
   height = 0;
   readonly clientWidth = 0;
+  readonly offsetWidth = 0;
+  parent: FakeElement | null = null;
+  readonly #attrs = new Map<string, string>();
 
   constructor(readonly tagName: string) {}
+
+  get isConnected(): boolean {
+    return this.parent !== null;
+  }
 
   #names(): string[] {
     return this.className.split(/\s+/).filter(Boolean);
@@ -43,7 +50,45 @@ export class FakeElement {
   }
 
   append(...nodes: FakeElement[]): void {
-    this.children.push(...nodes);
+    for (const n of nodes) {
+      n.parent = this;
+      this.children.push(n);
+    }
+  }
+
+  prepend(...nodes: FakeElement[]): void {
+    for (const n of nodes) n.parent = this;
+    this.children.unshift(...nodes);
+  }
+
+  remove(): void {
+    if (!this.parent) return;
+    const i = this.parent.children.indexOf(this);
+    if (i >= 0) this.parent.children.splice(i, 1);
+    this.parent = null;
+  }
+
+  setAttribute(name: string, value: string): void {
+    this.#attrs.set(name, value);
+  }
+
+  getAttribute(name: string): string | null {
+    return this.#attrs.get(name) ?? null;
+  }
+
+  addEventListener(): void {}
+
+  querySelector(selector: string): FakeElement {
+    // Minimal stub for class/tag queries inside Hud constructor (e.g. '.ds-label', '.bar i', '.nade.frag b').
+    const parts = selector.trim().split(/\s+/);
+    const last = parts[parts.length - 1] ?? '';
+    const cls = last.startsWith('.') ? last.slice(1).split('.')[0] : '';
+    const found = cls ? this.all(cls)[0] : undefined;
+    return found ?? new FakeElement(cls ? 'div' : last || 'div');
+  }
+
+  querySelectorAll(): FakeElement[] {
+    return [];
   }
 
   getContext(): null {

@@ -511,8 +511,57 @@ const KEY = 2.2;
 const RIM = 0.8;
 const ENVIRONMENT = 0.8;
 /** Out of the sun: the key's share of its strength in sun, and how much the fill rises. */
-const SHADE_KEY = 0.4;
-const SHADE_FILL = 0.6;
+const SHADE_KEY = 0.48;
+const SHADE_FILL = 0.75;
+/** Minimum ambient scale for the viewmodel so a dark gun in shade under red nuke light never turns into a black silhouette (review 14h #2). */
+export const VIEWMODEL_AMBIENT_FLOOR = 0.58;
+const LUMA_R = 0.2126;
+const LUMA_G = 0.7152;
+const LUMA_B = 0.0722;
+
+/**
+ * The viewmodel's rig colours from `lighting`: tinted part-way toward white and
+ * luminance-compensated so a deep red/amber sky (the last minute before the
+ * nuke) keeps the gun's form readable instead of losing ~35% brightness.
+ */
+export function viewmodelLightColors(lighting: Lighting): {
+  readonly key: readonly [number, number, number];
+  readonly sky: readonly [number, number, number];
+  readonly ground: readonly [number, number, number];
+  readonly rim: readonly [number, number, number];
+} {
+  const tint = (c: readonly [number, number, number], by: number, minLuma: number): [number, number, number] => {
+    const peak = Math.max(c[0], c[1], c[2], 1e-3);
+    const r = 1 + (c[0] / peak - 1) * by;
+    const g = 1 + (c[1] / peak - 1) * by;
+    const b = 1 + (c[2] / peak - 1) * by;
+    const luma = r * LUMA_R + g * LUMA_G + b * LUMA_B;
+    const boost = luma < minLuma ? minLuma / Math.max(luma, 0.1) : 1;
+    return [r * boost, g * boost, b * boost];
+  };
+  const horizon = lighting.skyHorizon;
+  const zenith = lighting.skyZenith;
+  const ground = tint(lighting.ground, 0.7, 0.8);
+  return {
+    key: tint(lighting.sunColor, 0.8, 0.88),
+    sky: tint([horizon[0] + zenith[0], horizon[1] + zenith[1], horizon[2] + zenith[2]], 0.6, 0.88),
+    ground: [ground[0] * 0.42, ground[1] * 0.42, ground[2] * 0.42],
+    rim: tint(zenith, 0.5, 0.85),
+  };
+}
+
+/** The viewmodel's light intensities for `sun` (0..1) and `ambient` (probe scale), with a shade/ambient floor. */
+export function viewmodelLightLevels(sun: number, ambient: number): { readonly key: number; readonly rim: number; readonly fill: number; readonly env: number } {
+  const amb = Math.min(1, Math.max(VIEWMODEL_AMBIENT_FLOOR, ambient));
+  const fillAmb = Math.max(VIEWMODEL_AMBIENT_FLOOR, ambient);
+  const shade = 1 - sun;
+  return {
+    key: KEY * (SHADE_KEY + (1 - SHADE_KEY) * sun) * amb,
+    rim: RIM * amb,
+    fill: FILL * (1 + SHADE_FILL * shade) * fillAmb,
+    env: ENVIRONMENT * amb,
+  };
+}
 
 /** A pistol slide's run back and forward after a shot (s). */
 const SLIDE_CYCLE = 0.07;
@@ -603,21 +652,16 @@ export class Viewmodel {
   #ambientLight = 1;
 
   /**
-   * The gun's own lights in `lighting`'s colours: each at full brightness (the strengths are the rig's own), and
-   * part-way to white, since a gun wholly the colour of an orange sun reads as a filter over the picture. The map's
-   * light as it is built, and the last minute's turn of it as the clock runs out (ticket 100).
+   * The gun's own lights in `lighting`'s colours: each luminance-compensated
+   * and part-way to white, since a gun wholly the colour of an orange sun reads
+   * as a filter over the picture and loses brightness in the last minute.
    */
   takeLight(lighting: Lighting): void {
-    const tint = (c: readonly [number, number, number], by: number): [number, number, number] => {
-      const peak = Math.max(c[0], c[1], c[2], 1e-3);
-      return [1 + (c[0] / peak - 1) * by, 1 + (c[1] / peak - 1) * by, 1 + (c[2] / peak - 1) * by];
-    };
-    const horizon = lighting.skyHorizon;
-    const zenith = lighting.skyZenith;
-    this.#key.color.setRGB(...tint(lighting.sunColor, 0.8));
-    this.#fill.color.setRGB(...tint([horizon[0] + zenith[0], horizon[1] + zenith[1], horizon[2] + zenith[2]], 0.6));
-    this.#fill.groundColor.setRGB(...tint(lighting.ground, 0.7)).multiplyScalar(0.3);
-    this.#rim.color.setRGB(...tint(zenith, 0.5));
+    const colors = viewmodelLightColors(lighting);
+    this.#key.color.setRGB(...colors.key);
+    this.#fill.color.setRGB(...colors.sky);
+    this.#fill.groundColor.setRGB(...colors.ground);
+    this.#rim.color.setRGB(...colors.rim);
   }
 
   /** `lighting` is the map's light: the gun's own lights take its colours, so the gun belongs to the place it is held in. */
@@ -712,15 +756,11 @@ export class Viewmodel {
     const k = 1 - Math.exp(-dt / 0.2);
     this.#sunLight += (sun - this.#sunLight) * k;
     this.#ambientLight += (ambient - this.#ambientLight) * k;
-    // Out of the sun the key becomes the open sky overhead and the fill rises with the light thrown back off the ground and walls round
-    // the player: a dark gun lit by the fill alone reads as a black cut-out against a lit street. Every light follows the ambient level,
-    // so a room still darkens the gun as much as its walls.
-    const amb = Math.min(1, this.#ambientLight);
-    const shade = 1 - this.#sunLight;
-    this.#key.intensity = KEY * (SHADE_KEY + (1 - SHADE_KEY) * this.#sunLight) * amb;
-    this.#rim.intensity = RIM * amb;
-    this.#fill.intensity = FILL * (1 + SHADE_FILL * shade) * this.#ambientLight;
-    this.scene.environmentIntensity = ENVIRONMENT * amb;
+    const levels = viewmodelLightLevels(this.#sunLight, this.#ambientLight);
+    this.#key.intensity = levels.key;
+    this.#rim.intensity = levels.rim;
+    this.#fill.intensity = levels.fill;
+    this.scene.environmentIntensity = levels.env;
   }
 
   /** Builds every weapon, the frag and the optics now, settling once their models are in: a first switch then has nothing to fetch. */

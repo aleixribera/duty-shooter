@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { usercmd } from '@duty-shooter/fps-core';
 import { BotMatchDriver } from '@duty-shooter/fps-client/session';
+import { BotSetup, botPreviewMap } from '../src/bot-setup';
 import { buildMapById, mapSolids } from '../src/map/maps';
 
 describe('Bot Match', () => {
@@ -36,5 +37,21 @@ describe('Bot Match', () => {
       expect(p.reaction).toBeLessThan(normal.get(name)!.reaction);
       expect(p.aimError).toBeLessThan(normal.get(name)!.aimError);
     }
+  });
+
+  it('switches the setup background preview whenever the picked map differs from the map on show', () => {
+    const setup = new BotSetup();
+    expect(setup.mapId).toBe('survival-town');
+    expect(botPreviewMap(true, setup.mapId, 'survival-town', false)).toBeNull();
+
+    setup.pick({ map: 'switchyard' });
+    expect(setup.mapId).toBe('switchyard');
+    expect(botPreviewMap(true, setup.mapId, 'survival-town', false)).toBe('switchyard');
+    // Closed setup or a live match in progress never switches the backdrop out from under the player.
+    expect(botPreviewMap(false, setup.mapId, 'survival-town', false)).toBeNull();
+    expect(botPreviewMap(true, setup.mapId, 'survival-town', true)).toBeNull();
+
+    setup.pick({ map: 'station-nine' });
+    expect(botPreviewMap(true, setup.mapId, 'switchyard', false)).toBe('station-nine');
   });
 });

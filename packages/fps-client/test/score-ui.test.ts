@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { Score, ScoreLine } from '@duty-shooter/fps-core';
 import { matchGainHtml } from '../src/hud/match-gain';
-import { KILL_BEATS, SCORE_FEED_CSS, scoreFeedEntry } from '../src/hud/score-feed';
+import { KILL_BEATS, SCORE_FEED_CSS, ScoreFeed, scoreFeedEntry } from '../src/hud/score-feed';
+import { installFakeDom } from './helpers/fake-dom';
 import { MatchTracker, applyMatch, emptyProfile, rankFloor, type MatchRecord } from '../src/profile';
 import { mvpOf, scoreboard } from '../src/ui/model';
 import { profileHtml, rankCorner } from '../src/ui/profile-screen';
@@ -12,6 +13,7 @@ const names = (id: string) => ({ v1: 'Vera', v2: 'Otto' })[id] ?? id;
 describe('the score lines beside the crosshair', () => {
   it("lands a kill in DESIGN.md's beats and is gone by 1.8 s", () => {
     expect([KILL_BEATS.total, KILL_BEATS.lines, KILL_BEATS.medal]).toEqual([0.12, 0.3, 0.75]);
+    expect(KILL_BEATS.totalGone).toBeLessThanOrEqual(1.8);
     expect(KILL_BEATS.linesGone).toBeLessThanOrEqual(1.8);
     expect(KILL_BEATS.medalGone).toBeLessThanOrEqual(1.8);
     // The animations end when the code removes them: a delayed one runs for what is left after its beat.
@@ -19,6 +21,30 @@ describe('the score lines beside the crosshair', () => {
       [...SCORE_FEED_CSS.matchAll(/animation: (ds-score-[a-z]+) ([\d.]+)s [^;]*?(?:([\d.]+)s )?both/g)].filter((m) => m[1] === name).map((m) => Math.round((Number(m[2]) + Number(m[3] ?? 0)) * 100) / 100);
     expect(ends('ds-score-line')).toEqual([KILL_BEATS.linesGone, KILL_BEATS.linesGone]);
     expect(ends('ds-score-medal')).toEqual([KILL_BEATS.medalGone]);
+  });
+
+  it('fades the +score total out early enough that every kill beat is gone by 1.8 s', () => {
+    const dom = installFakeDom();
+    try {
+      const feed = new ScoreFeed(dom.root as unknown as HTMLElement);
+      feed.add({ lines: [{ points: 100, label: 'Eliminated', note: 'Vera' }], medal: 'Double kill', points: 100 });
+      feed.update(0.4);
+      const total = dom.root.one('total');
+      const medal = dom.root.one('medal');
+      const lines = dom.root.one('lines');
+      expect(total.classList.contains('on')).toBe(true);
+      expect(medal.classList.contains('on')).toBe(true);
+      expect(lines.children.length).toBe(1);
+      // By 1.6 s, +score has already begun its 240 ms fade so it finishes by 1.8 s.
+      feed.update(1.2);
+      expect(total.classList.contains('on')).toBe(false);
+      // At 1.8 s, lines and medal are cleared too.
+      feed.update(0.21);
+      expect(lines.children.length).toBe(0);
+      expect(medal.classList.contains('on')).toBe(false);
+    } finally {
+      dom.restore();
+    }
   });
 
   it('reads a headshot kill as two lines with their points, and sums them', () => {

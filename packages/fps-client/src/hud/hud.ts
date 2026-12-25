@@ -183,13 +183,17 @@ const CSS = `
 .ds-prompt { position: absolute; left: 50%; top: 62%; transform: translateX(-50%); padding: 6px 12px; font-size: var(--ds-type-body); letter-spacing: 0.14em; text-transform: uppercase; }
 .ds-prompt[hidden] { display: none; }
 .ds-hud.out .ds-score { visibility: hidden; }
-.ds-dmgnum { position: absolute; transform: translate(0, -50%); text-align: left; white-space: nowrap; pointer-events: none; text-shadow: 0 0 2px var(--ds-black), 0 0 2px var(--ds-black), 0 1px 4px var(--ds-shadow-hi); animation: ds-dmgnum 1.4s ease-out forwards; }
-.ds-dmgnum b { font-family: var(--ds-font-display); display: block; font-size: var(--ds-type-heading); font-weight: 700; font-variant-numeric: tabular-nums; }
+.ds-dmgnum { --ds-ch: 8px; --ds-fill: var(--ds-plate-solid); position: absolute; transform: translate(0, -50%); padding: 5px 10px 6px; text-align: left; white-space: nowrap; pointer-events: none; text-shadow: none; animation: ds-dmgnum 1.4s ease-out forwards; }
+.ds-dmgnum b { font-family: var(--ds-font-display); display: block; font-size: var(--ds-type-heading); line-height: 1.05; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--ds-text); }
 .ds-dmgnum.head b { color: var(--ds-alert); }
 .ds-dmgnum.flip { text-align: right; }
-.ds-dmgnum small { display: block; font-size: var(--ds-type-small); letter-spacing: 0.1em; color: var(--ds-text-2); }
+.ds-dmgnum small { display: block; margin-top: 2px; font-size: var(--ds-type-small); letter-spacing: 0.08em; color: var(--ds-text-2); }
 @keyframes ds-dmgnum { 0% { opacity: 0; margin-top: 6px; } 10% { opacity: 1; margin-top: 0; } 70% { opacity: 1; } 100% { opacity: 0; margin-top: -34px; } }
-.ds-center { font-family: var(--ds-font-display); position: absolute; left: 50%; top: 38%; transform: translate(-50%, -50%); font-size: var(--ds-type-heading); font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; text-align: center; white-space: pre-line; line-height: 1.6; }
+/* Death / centre status message on a Backlit cut-corner plate, high enough to leave the killcam and the bottom loadout plates clear. */
+.ds-center { --ds-ch: 10px; --ds-fill: var(--ds-plate-solid); font-family: var(--ds-font-display); position: absolute; left: 50%; top: 26%; transform: translate(-50%, -50%); padding: 12px 24px 14px; max-width: calc(100vw - 32px); box-sizing: border-box; font-size: var(--ds-type-heading); font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; text-align: center; white-space: pre-line; line-height: 1.45; text-shadow: none; }
+.ds-center:empty { display: none; }
+@media (max-width: 640px) { .ds-center { top: 28%; padding: 10px 18px 12px; font-size: var(--ds-type-body); } }
+@media (max-height: 520px) { .ds-center { top: 32%; padding: 8px 16px 10px; font-size: var(--ds-type-body); line-height: 1.3; } }
 .ds-overlay { position: absolute; left: calc(var(--ds-gutter) + var(--ds-safe-l)); bottom: calc(132px + var(--ds-safe-b)); padding: 10px 12px; font-size: var(--ds-type-small); display: grid; grid-template-columns: auto auto; gap: 2px 14px; align-items: center; }
 .ds-overlay canvas { grid-column: 1 / 3; margin-top: 4px; background: var(--ds-shadow-lo); }
 /* The empty box under the readouts says what will be drawn in it. */
@@ -675,7 +679,7 @@ export class Hud {
     this.#bar = ammo.querySelector('.bar i') as HTMLElement;
     this.#feed = el('div', 'ds-feed', this.root);
     this.#stats = el('div', 'ds-stats', this.root);
-    this.#center = el('div', 'ds-center', this.root);
+    this.#center = el('div', 'ds-center ds-plate', this.root);
     this.#prompt = el('div', 'ds-prompt ds-plate', this.root);
     this.#overlay = el(
       'div',
@@ -864,7 +868,7 @@ export class Hud {
     const total = (stack?.total ?? 0) + damage;
     const hits = (stack?.hits ?? 0) + 1;
     const div = stack?.div ?? document.createElement('div');
-    div.className = `ds-dmgnum${head || stack?.head ? ' head' : ''}${left ? '' : ' flip'}`;
+    div.className = `ds-dmgnum ds-plate${head || stack?.head ? ' head' : ''}${left ? '' : ' flip'}`;
     div.innerHTML = `<b>${total}</b><small>${escape(hits > 1 ? `${hits} hits · ${detail}` : detail)}</small>`;
     div.style.left = left ? `${x + gap}px` : '';
     div.style.right = left ? '' : `${innerWidth - x + gap}px`;

@@ -128,6 +128,27 @@ function filmLook(c: Node<'vec3'>): Node<'vec3'> {
 }
 
 /**
+ * The last minute's mood parameters (review 14h #2): highlights tighten and
+ * warm like a warning lamp while deep shadows keep a warm ember floor and a
+ * softer edge vignette, so neither the gun in hand nor shadowed streets
+ * collapse into flat black silhouettes.
+ */
+export const DREAD_GRADE = {
+  /** Highlight contrast stretch above middle grey (0.18). */
+  highlightStretch: 0.22,
+  /** Gentle shadow curve below middle grey (kept near 1 so dark guns and streets stay readable). */
+  shadowGamma: 0.04,
+  /** Warm ember floor added to deep shadows at full dread (linear RGB). */
+  shadowFloor: [0.014, 0.0085, 0.005] as const,
+  /** Linear luminance above which the shadow floor fades out completely. */
+  shadowFloorCeiling: 0.14,
+  /** Vignette inner/outer radius and maximum edge darkening at full dread. */
+  vignetteInner: 0.4,
+  vignetteOuter: 0.85,
+  vignetteStrength: 0.16,
+} as const;
+
+/**
  * The picture's two moods, laid over the film look. Low health drains the
  * colour out of it (`drain`, ticket 12): what is left is a cold grey, a little
  * darker, so the red of the HUD's own warning is the only colour on screen.
@@ -143,14 +164,16 @@ function mooded(c: Node<'vec3'>, drain: Node<'float'>, dread: Node<'float'>, bea
   const luma = dot(drained, LUMA);
   const lamp = vec3(luma).mul(vec3(1.3, 0.96, 0.56));
   const lit = mix(drained, lamp, dread.mul(0.5).mul(float(1).sub(smoothstep(float(0.45), float(1.1), luma).mul(0.7))));
-  // The contrast tightens about middle grey: a straight stretch above it, a power curve below it, so a shadow darkens in
-  // proportion and keeps its shape. The stretch carried on below grey clipped everything under a fifth of it to black,
-  // and the gun in hand, a dark rifle and gloves, went to a flat black cut-out by the last ten seconds (review 14g).
-  const above = lit.sub(0.18).mul(dread.mul(0.22).add(1)).add(0.18);
-  const below = pow(max(lit, vec3(1e-5)).div(0.18), vec3(dread.mul(0.12).add(1))).mul(0.18);
+  const above = lit.sub(0.18).mul(dread.mul(DREAD_GRADE.highlightStretch).add(1)).add(0.18);
+  const below = pow(max(lit, vec3(1e-5)).div(0.18), vec3(dread.mul(DREAD_GRADE.shadowGamma).add(1))).mul(0.18);
   const tight = mix(below, above, step(float(0.18), lit));
+  // Lift deep shadows onto a warm ember floor proportional to dread so dark rifles, gloves and shadowed
+  // streets keep their form instead of collapsing into flat black silhouettes in the final 30 seconds (review 14h #2).
+  const darkWeight = float(1).sub(smoothstep(float(0), float(DREAD_GRADE.shadowFloorCeiling), luma));
+  const floor = vec3(...DREAD_GRADE.shadowFloor).mul(dread).mul(darkWeight);
+  const lifted = tight.add(floor);
   const edge = length(screenUV.sub(0.5).mul(vec2(1, 0.7)));
-  const closed = tight.mul(float(1).sub(smoothstep(float(0.3), float(0.75), edge).mul(dread).mul(0.3)));
+  const closed = lifted.mul(float(1).sub(smoothstep(float(DREAD_GRADE.vignetteInner), float(DREAD_GRADE.vignetteOuter), edge).mul(dread).mul(DREAD_GRADE.vignetteStrength)));
   return closed.mul(beat.mul(0.09).add(1)) as unknown as Node<'vec3'>;
 }
 

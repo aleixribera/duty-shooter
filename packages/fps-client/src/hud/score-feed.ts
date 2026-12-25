@@ -42,16 +42,17 @@ export function scoreFeedEntry(lines: readonly ScoreLine[], nameOf: (id: string)
   return { lines: out, medal: name, points: out.reduce((sum, l) => sum + l.points, 0) };
 }
 
-/** Seconds a line stays, a Medal stays, and the total takes to count up to what was just earned. */
+/** Seconds a line stays, a Medal stays, the total's fade-out takes (`--ds-slow`), and the total takes to count up. */
 const SCORE_LINE_LIFE = 1.8;
 const SCORE_MEDAL_LIFE = 1.8;
+const TOTAL_FADE = 0.24;
 const COUNT_UP = 0.35;
 /** When each beat of a kill comes, in seconds after it (DESIGN.md, Motion): +score lights, the reason lines, the Medal. */
 const BEAT_TOTAL = 0.12;
 const BEAT_LINES = 0.3;
 const BEAT_MEDAL = 0.75;
 /** The kill's beats and ends in seconds, for the test that holds them to DESIGN.md. */
-export const KILL_BEATS = { total: BEAT_TOTAL, lines: BEAT_LINES, medal: BEAT_MEDAL, linesGone: SCORE_LINE_LIFE, medalGone: SCORE_MEDAL_LIFE } as const;
+export const KILL_BEATS = { total: BEAT_TOTAL, lines: BEAT_LINES, medal: BEAT_MEDAL, totalGone: SCORE_LINE_LIFE, linesGone: SCORE_LINE_LIFE, medalGone: SCORE_MEDAL_LIFE } as const;
 /** Lines on screen at once: older ones leave early rather than run down into the readouts. */
 const MAX_LINES = 6;
 
@@ -152,9 +153,10 @@ export class ScoreFeed {
       this.#medal.classList.remove('on');
       this.#medalAge = Infinity;
     }
-    // The total runs up to everything earned since the stack was empty, and goes out with the last line.
+    // The total runs up to everything earned since the stack was empty, and starts its 240 ms fade early enough to be gone by 1.8 s.
     if (this.#target > this.#shown) this.#shown = Math.min(this.#target, this.#shown + this.#rate * dt);
-    const text = this.#target > 0 ? `+${Math.round(this.#shown)}` : '';
+    const fading = this.#live.length === 0 || this.#live[0]!.age >= SCORE_LINE_LIFE - TOTAL_FADE;
+    const text = this.#target > 0 && !fading ? `+${Math.round(this.#shown)}` : '';
     if (text !== this.#text) {
       if (text) this.#total.textContent = text;
       this.#total.classList.toggle('on', text !== '');

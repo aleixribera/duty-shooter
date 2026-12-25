@@ -8,6 +8,17 @@ export function teamSize(map: string, mode: ModeId): number {
 }
 
 /**
+ * Which map the Bot Match setup should preview behind the page, or null when
+ * the background already matches (or a live match owns the scene). An ended
+ * Bot Match keeps its driver attached until a new match starts, so `matchLive`
+ * is false once it is over.
+ */
+export function botPreviewMap(open: boolean, picked: MapId, current: MapId, matchLive: boolean): MapId | null {
+  if (!open || matchLive || picked === current) return null;
+  return picked;
+}
+
+/**
  * Bot Match's setup: the lobby page offline, you alone with the bots the
  * match brings and your picks, kept between visits. The bots fill to the
  * map's team size for the mode, or a size of your own (the hidden + and -
