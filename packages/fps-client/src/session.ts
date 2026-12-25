@@ -108,6 +108,8 @@ export interface GameDriver {
   readonly status: string;
   /** True when the whole match runs in the page, so it stops while the game is paused (a bot match). */
   readonly pausesWithGame?: boolean;
+  /** Notifies a local worker-backed match when the game pauses or resumes. */
+  setPaused?(paused: boolean): void;
   dispose(): void;
 }
 
@@ -455,6 +457,13 @@ function writeStorage(key: string, value: string): void {
   }
 }
 
+/** A Bot Match server running in a Web Worker, off the render thread. */
+export interface BotMatchWorker {
+  readonly connection: Connection;
+  readonly setPaused: (paused: boolean) => void;
+  readonly stop: () => void;
+}
+
 export interface BotMatchOptions {
   /** The map's id, as the match reports it. */
   readonly map: string;
@@ -481,6 +490,8 @@ export interface BotMatchOptions {
   readonly loadout?: Loadout;
   /** Seconds a match lasts in the modes with a clock (as the server's `TIME_LIMIT`); each mode's own when absent. */
   readonly timeLimit?: number;
+  /** Pre-started worker running the match's GameServer off the main thread (omitted in Node/Vitest). */
+  readonly worker?: BotMatchWorker | null;
 }
 
 /**
@@ -522,16 +533,24 @@ export class LocalRoyaleDriver extends OnlineDriver {
  */
 export class BotMatchDriver extends OnlineDriver {
   readonly pausesWithGame = true;
-  readonly #network: MemoryNetwork;
-  readonly #server: GameServer;
+  readonly #network: MemoryNetwork | null;
+  readonly #server: GameServer | null;
+  readonly #worker: BotMatchWorker | null;
   /** The match has started; its Start is pressed once, on joining the lobby. */
   #started = false;
   #played = false;
 
   constructor(options: BotMatchOptions) {
+    const perTeam = Math.max(0, Math.min(MAX_BOTS_PER_TEAM, options.botsPerTeam));
+    if (options.worker) {
+      super({ server: options.worker.connection, solids: options.solids, ladders: options.ladders ?? [], terrain: options.terrain, mode: options.mode, bots: perTeam, name: options.name, passphrase: '', ...(options.loadout ? { loadout: options.loadout } : {}) });
+      this.#network = null;
+      this.#server = null;
+      this.#worker = options.worker;
+      return;
+    }
     const network = createMemoryNetwork();
     const world = createWorld(options.solids, { ladders: options.ladders ?? [], terrain: options.terrain });
-    const perTeam = Math.max(0, Math.min(MAX_BOTS_PER_TEAM, options.botsPerTeam));
     const skill = options.skill ?? 'normal';
     const server = new GameServer(network.server, {
       world,
@@ -550,6 +569,7 @@ export class BotMatchDriver extends OnlineDriver {
     super({ server: network.connect(), solids: options.solids, ladders: options.ladders ?? [], terrain: options.terrain, mode: options.mode, bots: perTeam, name: options.name, passphrase: '', ...(options.loadout ? { loadout: options.loadout } : {}) });
     this.#network = network;
     this.#server = server;
+    this.#worker = null;
   }
 
   override get ping(): number | null {
@@ -562,6 +582,7 @@ export class BotMatchDriver extends OnlineDriver {
 
   /** How each bot in the match plays, by name: its skill shows here. */
   get botProfiles(): ReadonlyMap<string, BotProfile> {
+    if (!this.#server) return new Map();
     return new Map([...this.#server.bots.values()].map(({ name, bot }) => [name, bot.profile]));
   }
 
@@ -570,9 +591,15 @@ export class BotMatchDriver extends OnlineDriver {
     return this.#played && this.match?.phase === 'lobby';
   }
 
+  setPaused(paused: boolean): void {
+    this.#worker?.setPaused(paused);
+  }
+
   override tick(cmd: UserCmd): DriverTick {
-    this.#network.advance(TICK_SECONDS);
-    this.#server.tick();
+    if (this.#network && this.#server) {
+      this.#network.advance(TICK_SECONDS);
+      this.#server.tick();
+    }
     const out = super.tick(cmd);
     const phase = this.match?.phase;
     if (phase === 'lobby' && !this.#started) {
@@ -580,5 +607,10 @@ export class BotMatchDriver extends OnlineDriver {
       this.startMatch();
     } else if (phase !== undefined && phase !== 'lobby') this.#played = true;
     return out;
+  }
+
+  override dispose(): void {
+    super.dispose();
+    this.#worker?.stop();
   }
 }

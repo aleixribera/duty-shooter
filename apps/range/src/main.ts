@@ -10,6 +10,7 @@ import { openBenchmarkPage, startBenchmarkOn, type BenchFrame } from './benchmar
 import { BotSetup, botPreviewMap } from './bot-setup';
 import { ROYALE_STATUS, SEAT_KEY, findLobby, hasSeat, lobbyStatus, newLobbyCode, privateLobbyCode, serverWebSocketUrl } from './lobby-status';
 import { startLocalBots } from './local-bots';
+import { startLocalBotMatch } from './local-bot-match';
 import { MapStore } from './map-store';
 import { PreparationFlow } from './preparation-flow';
 import { asMapId, mapEntry, mapConcealment, type MapDefinition, type MapId } from './map/maps';
@@ -357,9 +358,10 @@ async function startGame(canvas: HTMLCanvasElement, status: HTMLElement, forceWe
     const { map, solids } = load(id);
     if (!map.nav) return;
     const [navGraph] = await Promise.all([routesOf(id), ready()]);
-    // Let the loading screen paint before the match builds its own routes (most of a second on the main thread).
-    if (!navGraph) await new Promise((done) => setTimeout(done, 50));
-    play(new engine!.BotMatchDriver({ map: map.id, solids, ladders: map.ladders ?? [], terrain: map.terrain, spawns: map.spawns, zones: map.zones, sites: map.sites, nav: map.nav, navGraph, mode, botsPerTeam, hvb, skill, name: settings.name.trim() || 'You', loadout: matchLoadout(), ...(matchTime ? { timeLimit: matchTime } : {}) }));
+    const worker = await startLocalBotMatch({ map: map.id, mode, botsPerTeam, hvb, skill, navGraph, ...(matchTime ? { timeLimit: matchTime } : {}) });
+    // Let the loading screen paint before the match builds its own routes on the main thread (fallback only).
+    if (!worker && !navGraph) await new Promise((done) => setTimeout(done, 50));
+    play(new engine!.BotMatchDriver({ map: map.id, solids, ladders: map.ladders ?? [], terrain: map.terrain, spawns: map.spawns, zones: map.zones, sites: map.sites, nav: map.nav, navGraph, mode, botsPerTeam, hvb, skill, name: settings.name.trim() || 'You', loadout: matchLoadout(), ...(matchTime ? { timeLimit: matchTime } : {}), worker }));
   };
   /** Bumped by Cancel, so a join still in flight is dropped. */
   let joinAttempt = 0;
@@ -1072,7 +1074,7 @@ async function startGame(canvas: HTMLCanvasElement, status: HTMLElement, forceWe
       .prepare(restMoment, breath)
       .then(warmLoadout)
       .then(keepRangeReady)
-      .then(() => spare?.prepare());
+      .then(() => spare?.prepare(restMoment, breath));
   }
   if (benchmarkPage) {
     // `&maps=a,b`: only those maps; every map otherwise, the small ones first.

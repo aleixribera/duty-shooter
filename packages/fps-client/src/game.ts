@@ -608,6 +608,7 @@ export class Game {
     this.#rosterNotices.reset();
     this.#grunted.clear();
     this.hud.visible = driver !== null;
+    driver?.setPaused?.(this.#paused);
   }
 
   /** Paused: no input reaches the game (the simulation keeps running so online play stays in sync). */
@@ -617,6 +618,7 @@ export class Game {
     // Range Control's caption would read through the menu's pages (the loadout editor mid-match); its voice goes on.
     this.hud.root.classList.toggle('paused', on);
     if (on) this.#rumbler.stop();
+    this.#driver?.setPaused?.(on);
   }
 
   /** Feels `r` on the pad, if the pad is the input in use and the player's play is live. */
@@ -659,26 +661,33 @@ export class Game {
   }
 
   /**
-   * Puts on show, for the warm-up frame, everything a match draws later: every
-   * weapon, soldier, effect, the muzzle flashes and every plant that casts a
-   * shadow, with the shadow map redrawn so their shadow shaders compile too.
-   * After the plants' refill for the frame, which would undo theirs. Returns
-   * what puts them back.
+   * Splits warm-up across small per-category steps so no single frame compiles
+   * every weapon, soldier, arsenal, effect, and plant shadow shader at once.
    */
-  #showSamples(): (() => void)[] {
-    const flashes = [this.#viewFlash, this.#worldFlashes[0]!];
-    for (const f of flashes) f.visible = true;
-    this.#worldView.redrawShadow();
+  #warmUpSteps(): (() => (() => void)[])[] {
     return [
-      this.#viewmodel.showAll(),
-      this.#players.showSamples(this.#camera.camera),
-      this.#arsenal.showSamples(this.#camera.camera),
-      this.#effects.showSamples(),
-      this.#worldView.showPlants(),
       () => {
-        for (const f of flashes) f.visible = false;
-        // The shadows of what was on show go with it: the next frame draws the map's own.
+        const flashes = [this.#viewFlash, this.#worldFlashes[0]!];
+        for (const f of flashes) f.visible = true;
+        return [
+          this.#viewmodel.showAll(),
+          () => {
+            for (const f of flashes) f.visible = false;
+          },
+        ];
+      },
+      () => {
         this.#worldView.redrawShadow();
+        return [this.#players.showSamples(this.#camera.camera), () => this.#worldView.redrawShadow()];
+      },
+      () => {
+        this.#worldView.redrawShadow();
+        return [this.#arsenal.showSamples(this.#camera.camera), () => this.#worldView.redrawShadow()];
+      },
+      () => [this.#effects.showSamples()],
+      () => {
+        this.#worldView.redrawShadow();
+        return [this.#worldView.showPlants(), () => this.#worldView.redrawShadow()];
       },
     ];
   }
@@ -712,8 +721,8 @@ export class Game {
     };
   }
 
-  /** Set by `prepare`: the next frame drawn shows everything a match shows later, then calls this. */
-  #warmUp: (() => void) | null = null;
+  /** Set by `prepare`: the next frame drawn warms one category of shaders, then calls `done`. */
+  #warmUp: { readonly show: () => (() => void)[]; readonly done: () => void } | null = null;
 
   /**
    * Gets the first moments of a match ready behind the loading screen: every
@@ -752,6 +761,8 @@ export class Game {
     this.#holding = true;
     // Compiling takes its list of objects at once, so the models have to be in it.
     await this.#worldView.modelsIn;
+    await breath?.();
+    this.#worldView.ensureReflections();
     const restore = this.#showEnding();
     const compiled = this.#pipeline.compile(breath).catch(() => undefined);
     restore();
@@ -759,14 +770,17 @@ export class Game {
     this.#holding = false;
     await this.preload();
     await moment?.();
-    await new Promise<void>((done) => {
-      const timeout = setTimeout(finish, 3000);
-      function finish(): void {
-        clearTimeout(timeout);
-        done();
-      }
-      this.#warmUp = finish;
-    });
+    for (const show of this.#warmUpSteps()) {
+      await breath?.();
+      await new Promise<void>((done) => {
+        const timeout = setTimeout(finish, 3000);
+        function finish(): void {
+          clearTimeout(timeout);
+          done();
+        }
+        this.#warmUp = { show, done: finish };
+      });
+    }
     this.#warmUp = null;
     await this.#gpuDone(20_000);
   }
@@ -1039,13 +1053,13 @@ export class Game {
     if (render && !this.#holding) {
       const warm = this.#warmUp;
       this.#worldView.frame();
-      const restore = warm ? this.#showSamples() : [];
+      const restore = warm ? warm.show() : [];
       this.#worldView.lightMoving();
       this.#pipeline.render();
       for (const put of restore) put();
       if (warm) {
         this.#warmUp = null;
-        warm();
+        warm.done();
       }
     }
   }

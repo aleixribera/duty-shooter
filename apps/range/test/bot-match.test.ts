@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { usercmd } from '@duty-shooter/fps-core';
+import { connectPort, usercmd, type PortLike } from '@duty-shooter/fps-core';
 import { BotMatchDriver } from '@duty-shooter/fps-client/session';
+import { serveLocalBotMatch, type FromBotMatchWorker, type ToBotMatchWorker } from '../src/bot-match-server';
 import { BotSetup, botPreviewMap } from '../src/bot-setup';
 import { buildMapById, mapSolids } from '../src/map/maps';
 
@@ -53,5 +54,54 @@ describe('Bot Match', () => {
 
     setup.pick({ map: 'station-nine' });
     expect(botPreviewMap(true, setup.mapId, 'switchyard', false)).toBe('station-nine');
+  });
+
+  it('runs a Bot Match over a worker port and starts playing without main-thread GameServer ticks', async () => {
+    const channel = new MessageChannel();
+    const stopServer = serveLocalBotMatch(channel.port1 as unknown as PortLike);
+    const clientPort = channel.port2;
+    const ready = new Promise<void>((done, fail) => {
+      const onMsg = (e: MessageEvent<FromBotMatchWorker | { readonly k: string }>) => {
+        const m = e.data;
+        if (!m || !('t' in m)) return;
+        clientPort.removeEventListener('message', onMsg);
+        if (m.t === 'ready') done();
+        else fail(new Error(m.reason));
+      };
+      clientPort.addEventListener('message', onMsg);
+      clientPort.start();
+    });
+    clientPort.postMessage({ t: 'start', map: 'survival-town', mode: 'gungame', botsPerTeam: 2, hvb: false, skill: 'normal', navGraph: null } satisfies ToBotMatchWorker);
+    await ready;
+
+    const map = buildMapById('survival-town');
+    const driver = new BotMatchDriver({
+      map: map.id,
+      solids: mapSolids(map),
+      spawns: map.spawns,
+      nav: map.nav!,
+      mode: 'gungame',
+      botsPerTeam: 2,
+      name: 'You',
+      worker: {
+        connection: connectPort(clientPort as unknown as PortLike),
+        setPaused: (paused) => clientPort.postMessage({ t: 'pause', paused } satisfies ToBotMatchWorker),
+        stop: () => {
+          stopServer();
+          channel.port1.close();
+          channel.port2.close();
+        },
+      },
+    });
+    try {
+      for (let i = 0; i < 60 && driver.match?.phase !== 'playing'; i++) {
+        driver.tick(usercmd());
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      expect(driver.match).toMatchObject({ map: 'survival-town', mode: 'gungame', phase: 'playing' });
+      expect(driver.scores.length).toBeGreaterThan(1);
+    } finally {
+      driver.dispose();
+    }
   });
 });

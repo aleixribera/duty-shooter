@@ -338,6 +338,11 @@ const reflectionMaps = new WeakMap<WebGPURenderer, WeakMap<Lighting, Texture>>()
 /** The sky as a room to reflect: one sphere, drawn with whatever light is current. */
 let skyRoom: Scene | null = null;
 
+/** Returns an already-built reflection map for `(renderer, lighting)`, or `null` before it has been generated. */
+function cachedReflections(renderer: WebGPURenderer, lighting: Lighting = LIGHTING): Texture | null {
+  return reflectionMaps.get(renderer)?.get(lighting) ?? null;
+}
+
 /**
  * What shiny things reflect under `lighting`: that map's own sky, sun and
  * ground, blurred for rough metal. Made once for each light. The first is
@@ -403,7 +408,11 @@ export class WorldView {
   /** Which face a shot struck, for what its impact looks and sounds like. */
   readonly hits: SurfaceHits;
 
+  readonly #renderer: WebGPURenderer;
+  #disposed = false;
+
   constructor(renderer: WebGPURenderer, content: WorldContent, bake: Promise<BakeFile | null> = Promise.resolve(null)) {
+    this.#renderer = renderer;
     const scene = this.scene;
     this.#lighting = content.lighting ?? LIGHTING;
     // A map on terrain bakes only its surfaces: its sky field lights the rest (far shadows, and how much sky each place sees).
@@ -411,7 +420,9 @@ export class WorldView {
     this.show();
     scene.backgroundNode = cloudySky(positionWorldDirection as never);
     // Reflections only (metals, the viewmodel): the probes carry the ambient light.
-    scene.environment = reflections(renderer, content.lighting ?? LIGHTING);
+    // Reuse an already-built map synchronously; otherwise defer PMREMGenerator.fromScene off the first frame via ensureReflections().
+    const env = cachedReflections(renderer, this.#lighting);
+    if (env) scene.environment = env;
     scene.environmentIntensity = 0.3;
 
     this.#sun = this.#makeSun();
@@ -697,8 +708,15 @@ export class WorldView {
     sky.map.dispose();
   }
 
+  /** Builds the sky's PMREM reflection map if not yet attached, deferred off the first frame. */
+  ensureReflections(): void {
+    if (this.#disposed || this.scene.environment) return;
+    this.scene.environment = reflections(this.#renderer, this.#lighting);
+  }
+
   /** Frees the GPU resources this view made (switching maps builds a new one). */
   dispose(): void {
+    this.#disposed = true;
     this.#dropSkyField();
     this.scene.traverse((o) => {
       if (!(o instanceof Mesh) || isDepthTwin(o)) return;

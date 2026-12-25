@@ -22,9 +22,9 @@ import { groundLayerIndex } from './ground-layers';
 /** The coarsest step: every chunk has it from the start, so nothing is ever a hole. */
 const COARSEST = 8;
 /** Finer chunks built a frame, nearest first: one costs about a millisecond. */
-const BUILDS_PER_FRAME = 2;
+const BUILDS_PER_FRAME = 1;
 /** Metres the viewer moves between fresh looks at which chunks need what. */
-const RECHECK = 6;
+const RECHECK = 16;
 /** A move this far in a frame is a teleport: everything catches up at once. */
 const TELEPORT = 64;
 /** Ground wholly deeper than this can't be seen through the sea, and the seabed stands in for it (m). */
@@ -46,6 +46,8 @@ interface Block {
   readonly mesh: Mesh;
   /** The steps its mesh was built from, or null before it was. */
   built: string | null;
+  /** Cached merged geometries by step signature so LOD transitions never dispose/rebuild repeatedly. */
+  readonly cache: Map<string, BufferGeometry>;
 }
 
 export interface TerrainViewOptions {
@@ -65,6 +67,8 @@ interface Chunk {
   readonly z0: number;
   readonly z1: number;
   step: number;
+  /** Cached LOD geometries by step so moving back and forth never disposes/recreates GPU buffers. */
+  readonly cache: Map<number, BufferGeometry>;
 }
 
 function geometry(m: TerrainMesh): BufferGeometry {
@@ -108,14 +112,15 @@ export class TerrainView {
     for (let z = 0; z < rows; z++) {
       for (let x = 0; x < columns; x++) {
         if (this.#drowned(x, z)) continue;
-        const mesh = new Mesh(geometry(terrainChunkMesh(data, x, z, COARSEST)), material);
+        const initial = geometry(terrainChunkMesh(data, x, z, COARSEST));
+        const mesh = new Mesh(initial, material);
         mesh.name = 'ground';
         // The ground takes the sun's shadow but casts none: the shadow map reaches 45 m, and a low sun would have every hill redrawn into it.
         mesh.receiveShadow = true;
         mesh.castShadow = false;
         const x0 = data.origin[0] + x * span;
         const z0 = data.origin[1] + z * span;
-        this.#chunks.push({ x, z, mesh, step: COARSEST, x0, x1: Math.min(x0 + span, data.origin[0] + width), z0, z1: Math.min(z0 + span, data.origin[1] + depth) });
+        this.#chunks.push({ x, z, mesh, step: COARSEST, x0, x1: Math.min(x0 + span, data.origin[0] + width), z0, z1: Math.min(z0 + span, data.origin[1] + depth), cache: new Map([[COARSEST, initial]]) });
         this.root.add(mesh);
       }
     }
@@ -126,12 +131,13 @@ export class TerrainView {
         groups.set(key, [...(groups.get(key) ?? []), chunk]);
       }
       for (const chunks of groups.values()) {
-        const mesh = new Mesh(new BufferGeometry(), material);
+        const empty = new BufferGeometry();
+        const mesh = new Mesh(empty, material);
         mesh.name = 'ground';
         mesh.receiveShadow = true;
         mesh.castShadow = false;
         mesh.visible = false;
-        this.#blocks.push({ chunks, mesh, built: null });
+        this.#blocks.push({ chunks, mesh, built: null, cache: new Map([['', empty]]) });
         this.root.add(mesh);
       }
     }
@@ -170,8 +176,12 @@ export class TerrainView {
     }
     const budget = moved >= TELEPORT ? this.#queue.length : BUILDS_PER_FRAME;
     for (const [chunk, step] of this.#queue.splice(0, budget)) {
-      chunk.mesh.geometry.dispose();
-      chunk.mesh.geometry = geometry(terrainChunkMesh(this.#data, chunk.x, chunk.z, step));
+      let g = chunk.cache.get(step);
+      if (!g) {
+        g = geometry(terrainChunkMesh(this.#data, chunk.x, chunk.z, step));
+        chunk.cache.set(step, g);
+      }
+      chunk.mesh.geometry = g;
       chunk.step = step;
       this.#changed = true;
     }
@@ -186,9 +196,13 @@ export class TerrainView {
       if (whole) {
         const steps = block.chunks.map((c) => c.step).join();
         if (block.built !== steps) {
-          block.mesh.geometry.dispose();
-          block.mesh.geometry = mergeGeometries(block.chunks.map((c) => c.mesh.geometry)) ?? new BufferGeometry();
-          block.mesh.geometry.computeBoundingSphere();
+          let g = block.cache.get(steps);
+          if (!g) {
+            g = mergeGeometries(block.chunks.map((c) => c.mesh.geometry)) ?? new BufferGeometry();
+            g.computeBoundingSphere();
+            block.cache.set(steps, g);
+          }
+          block.mesh.geometry = g;
           block.built = steps;
         }
       }
@@ -221,6 +235,13 @@ export class TerrainView {
   /** Frees what the scene's own traversal doesn't. */
   dispose(): void {
     this.#colors.dispose();
-    for (const block of this.#blocks) block.mesh.geometry.dispose();
+    for (const chunk of this.#chunks) {
+      for (const g of chunk.cache.values()) g.dispose();
+      chunk.cache.clear();
+    }
+    for (const block of this.#blocks) {
+      for (const g of block.cache.values()) g.dispose();
+      block.cache.clear();
+    }
   }
 }

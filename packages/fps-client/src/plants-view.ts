@@ -414,11 +414,275 @@ export class KindView {
   }
 }
 
+/** Metres a side of the spatial tiles for pre-built static plant chunks. */
+const CHUNK_TILE = 64;
+/** Tiles a side of a far-LOD block (256 m × 256 m): one draw call for far trees and rocks. */
+const CHUNK_BLOCK = 4;
+/**
+ * Maximum instances per static chunk mesh: keeps every chunk under the 64 kB
+ * uniform-buffer threshold so all chunks of a kind share one shader variant
+ * and upload their matrices once (never again, via three-patch).
+ */
+const MAX_CHUNK_INSTANCES = 1024;
+
+function setMeshesVisible(meshes: readonly InstancedMesh[], visible: boolean): void {
+  for (const m of meshes) {
+    if (m.visible !== visible) m.visible = visible;
+  }
+}
+
+function boxDist2(x0: number, x1: number, y0: number, y1: number, z0: number, z1: number, x: number, y: number, z: number): number {
+  const dx = x < x0 ? x0 - x : x > x1 ? x - x1 : 0;
+  const dy = y < y0 ? y0 - y : y > y1 ? y - y1 : 0;
+  const dz = z < z0 ? z0 - z : z > z1 ? z - z1 : 0;
+  return dx * dx + dy * dy + dz * dz;
+}
+
+/** Builds static InstancedMesh chunks populated once, with bounding spheres precomputed for frustum culling. */
+function buildStaticMeshes(
+  geometry: BufferGeometry,
+  material: Material,
+  data: Float32Array,
+  indices: readonly number[],
+  sway: number,
+  shadow: boolean,
+): InstancedMesh[] {
+  const out: InstancedMesh[] = [];
+  for (let start = 0; start < indices.length; start += MAX_CHUNK_INSTANCES) {
+    const end = Math.min(start + MAX_CHUNK_INSTANCES, indices.length);
+    const count = end - start;
+    const g = new BufferGeometry();
+    for (const [name, a] of Object.entries(geometry.attributes)) g.setAttribute(name, a);
+    g.setIndex(geometry.index);
+    g.boundingSphere = geometry.boundingSphere;
+    const extra = new InstancedBufferAttribute(new Float32Array(count * 3), 3);
+    const tintAttr = new InstancedBufferAttribute(new Float32Array(count * 3), 3);
+    g.setAttribute('plantExtra', extra);
+    g.setAttribute('plantTint', tintAttr);
+    const mesh = new InstancedMesh(g, material, count);
+    mesh.castShadow = shadow;
+    mesh.receiveShadow = true;
+    mesh.count = count;
+    mesh.visible = false;
+    for (let slot = 0; slot < count; slot++) {
+      const p = indices[start + slot]!;
+      const o = p * PLANT_STRIDE;
+      at.set(data[o]!, data[o + 1]!, data[o + 2]!);
+      turn.setFromAxisAngle(up, data[o + 3]!);
+      size.set(data[o + 4]!, data[o + 5]!, data[o + 6]!);
+      mesh.setMatrixAt(slot, matrix.compose(at, turn, size));
+      const c = data[o + 7]!;
+      tint.setRGB(((c >> 16) & 0xff) / 255, ((c >> 8) & 0xff) / 255, (c & 0xff) / 255).convertSRGBToLinear();
+      tintAttr.setXYZ(slot, tint.r, tint.g, tint.b);
+      extra.setXYZ(slot, data[o + 8]!, (at.x * 0.37 + at.z * 0.61) % 6.283, sway * size.y * 0.5);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    extra.needsUpdate = true;
+    tintAttr.needsUpdate = true;
+    mesh.computeBoundingSphere();
+    if (mesh.boundingSphere) mesh.boundingSphere.radius += 2;
+    out.push(mesh);
+  }
+  return out;
+}
+
+interface PlantTile {
+  readonly x0: number;
+  readonly x1: number;
+  readonly y0: number;
+  readonly y1: number;
+  readonly z0: number;
+  readonly z1: number;
+  readonly nearMeshes: readonly InstancedMesh[];
+  readonly lodMeshes: readonly InstancedMesh[] | null;
+}
+
+interface PlantBlock {
+  readonly x0: number;
+  readonly x1: number;
+  readonly y0: number;
+  readonly y1: number;
+  readonly z0: number;
+  readonly z1: number;
+  readonly tiles: readonly PlantTile[];
+  readonly lodMeshes: readonly InstancedMesh[] | null;
+}
+
+/**
+ * One kind of plant laid out as pre-built static spatial tile chunks (64 m near
+ * tiles grouped into 256 m far-LOD blocks). After initial build, camera movement
+ * only toggles `.visible` — zero `queue.writeBuffer` uploads and zero
+ * `computeBoundingSphere()` calls during play, plus per-tile frustum culling.
+ * Exported for tests.
+ */
+export class TiledKindView {
+  readonly meshes: InstancedMesh[] = [];
+  readonly #kind: PlantKind;
+  readonly #blocks: PlantBlock[] = [];
+  readonly #reach: number;
+  readonly #shadow: boolean;
+  readonly #firstNear: InstancedMesh | null = null;
+  readonly #firstLod: InstancedMesh | null = null;
+
+  constructor(kind: PlantKind, geometry: (name: string) => BufferGeometry, material: (kind: PlantKind) => Material) {
+    this.#kind = kind;
+    const count = kind.instances.length / PLANT_STRIDE;
+    const quality = PICTURE;
+    const density = kind.thin ? quality.scatterDensity : 1;
+    this.#reach = kind.thin ? quality.scatterDistance : Math.max(1, quality.scatterDistance);
+    this.#shadow = !kind.thin;
+    const nearGeom = geometry(kind.asset);
+    const lodGeom = kind.lod ? geometry(kind.lod) : null;
+    const mat = material(kind);
+
+    type RawTile = { ti: number; tj: number; x0: number; x1: number; y0: number; y1: number; z0: number; z1: number; indices: number[] };
+    const tileMap = new Map<string, RawTile>();
+    for (let p = 0; p < count; p++) {
+      if (!keeps(p, density)) continue;
+      const o = p * PLANT_STRIDE;
+      const px = kind.instances[o]!;
+      const py = kind.instances[o + 1]!;
+      const pz = kind.instances[o + 2]!;
+      const ti = Math.floor(px / CHUNK_TILE);
+      const tj = Math.floor(pz / CHUNK_TILE);
+      const key = `${ti},${tj}`;
+      let t = tileMap.get(key);
+      if (!t) {
+        t = { ti, tj, x0: px, x1: px, y0: py, y1: py, z0: pz, z1: pz, indices: [] };
+        tileMap.set(key, t);
+      } else {
+        if (px < t.x0) t.x0 = px;
+        if (px > t.x1) t.x1 = px;
+        if (py < t.y0) t.y0 = py;
+        if (py > t.y1) t.y1 = py;
+        if (pz < t.z0) t.z0 = pz;
+        if (pz > t.z1) t.z1 = pz;
+      }
+      t.indices.push(p);
+    }
+
+    const blockMap = new Map<string, RawTile[]>();
+    for (const t of tileMap.values()) {
+      const bi = Math.floor(t.ti / CHUNK_BLOCK);
+      const bj = Math.floor(t.tj / CHUNK_BLOCK);
+      const key = `${bi},${bj}`;
+      const list = blockMap.get(key);
+      if (list) list.push(t);
+      else blockMap.set(key, [t]);
+    }
+
+    for (const rawTiles of blockMap.values()) {
+      let bx0 = Infinity;
+      let bx1 = -Infinity;
+      let by0 = Infinity;
+      let by1 = -Infinity;
+      let bz0 = Infinity;
+      let bz1 = -Infinity;
+      const blockIndices: number[] = [];
+      const tiles: PlantTile[] = [];
+      for (const rt of rawTiles) {
+        if (rt.x0 < bx0) bx0 = rt.x0;
+        if (rt.x1 > bx1) bx1 = rt.x1;
+        if (rt.y0 < by0) by0 = rt.y0;
+        if (rt.y1 > by1) by1 = rt.y1;
+        if (rt.z0 < bz0) bz0 = rt.z0;
+        if (rt.z1 > bz1) bz1 = rt.z1;
+        const nearMeshes = buildStaticMeshes(nearGeom, mat, kind.instances, rt.indices, kind.sway, this.#shadow);
+        const lodMeshes = lodGeom ? buildStaticMeshes(lodGeom, mat, kind.instances, rt.indices, kind.sway, false) : null;
+        for (const m of nearMeshes) {
+          this.meshes.push(m);
+          if (!this.#firstNear) this.#firstNear = m;
+        }
+        if (lodMeshes) {
+          for (const m of lodMeshes) {
+            this.meshes.push(m);
+            if (!this.#firstLod) this.#firstLod = m;
+          }
+          for (const idx of rt.indices) blockIndices.push(idx);
+        }
+        tiles.push({ x0: rt.x0, x1: rt.x1, y0: rt.y0, y1: rt.y1, z0: rt.z0, z1: rt.z1, nearMeshes, lodMeshes });
+      }
+      const blockLod = lodGeom && tiles.length > 1 ? buildStaticMeshes(lodGeom, mat, kind.instances, blockIndices, kind.sway, false) : null;
+      if (blockLod) {
+        for (const m of blockLod) {
+          this.meshes.push(m);
+          if (!this.#firstLod) this.#firstLod = m;
+        }
+      }
+      this.#blocks.push({ x0: bx0, x1: bx1, y0: by0, y1: by1, z0: bz0, z1: bz1, tiles, lodMeshes: blockLod });
+    }
+  }
+
+  /** Shows one near and one lod chunk before the first camera update so shaders compile with the rest. */
+  showInitial(): void {
+    if (this.#firstNear) this.#firstNear.visible = true;
+    if (this.#firstLod) this.#firstLod.visible = true;
+  }
+
+  /** Toggles tile/block visibility around `(x, y, z)` at magnification `zoom` without touching any GPU buffers. */
+  update(x: number, y: number, z: number, zoom = 1): void {
+    const far = this.#kind.far * zoom * this.#reach;
+    const near = this.#kind.near * zoom * this.#reach;
+    const far2 = far * far;
+    const near2 = near * near;
+    for (const block of this.#blocks) {
+      const bd2 = boxDist2(block.x0, block.x1, block.y0, block.y1, block.z0, block.z1, x, y, z);
+      if (bd2 > far2) {
+        if (block.lodMeshes) setMeshesVisible(block.lodMeshes, false);
+        for (const t of block.tiles) {
+          setMeshesVisible(t.nearMeshes, false);
+          if (t.lodMeshes) setMeshesVisible(t.lodMeshes, false);
+        }
+      } else if (block.lodMeshes && bd2 > near2) {
+        setMeshesVisible(block.lodMeshes, true);
+        for (const t of block.tiles) {
+          setMeshesVisible(t.nearMeshes, false);
+          if (t.lodMeshes) setMeshesVisible(t.lodMeshes, false);
+        }
+      } else {
+        if (block.lodMeshes) setMeshesVisible(block.lodMeshes, false);
+        for (const t of block.tiles) {
+          const td2 = boxDist2(t.x0, t.x1, t.y0, t.y1, t.z0, t.z1, x, y, z);
+          if (td2 > far2) {
+            setMeshesVisible(t.nearMeshes, false);
+            if (t.lodMeshes) setMeshesVisible(t.lodMeshes, false);
+          } else if (td2 <= near2 || !t.lodMeshes) {
+            setMeshesVisible(t.nearMeshes, true);
+            if (t.lodMeshes) setMeshesVisible(t.lodMeshes, false);
+          } else {
+            setMeshesVisible(t.nearMeshes, false);
+            setMeshesVisible(t.lodMeshes, true);
+          }
+        }
+      }
+    }
+  }
+
+  /** Shows one shadow-casting chunk for the warm-up frame, returning what puts it back. */
+  showCasters(): () => void {
+    const mesh = this.#shadow ? this.#firstNear : null;
+    if (!mesh) return () => undefined;
+    const { visible, frustumCulled } = mesh;
+    mesh.visible = true;
+    mesh.frustumCulled = false;
+    return () => {
+      mesh.visible = visible;
+      mesh.frustumCulled = frustumCulled;
+    };
+  }
+
+  get drawn(): number {
+    let n = 0;
+    for (const m of this.meshes) if (m.visible) n += m.count;
+    return n;
+  }
+}
+
 export class PlantsView {
   readonly root = new Group();
   /** Settles once the kit has loaded and its meshes are in `root` (or it failed, which leaves no plants). */
   readonly loaded: Promise<void>;
-  #kinds: KindView[] = [];
+  #kinds: TiledKindView[] = [];
 
   constructor(plants: Plants) {
     this.root.name = 'plants';
@@ -447,51 +711,32 @@ export class PlantsView {
           if (!g) geometries.set(key, (g = assetGeometry(scenes.get(url)!, name, k.built === true)));
           return g;
         };
-        return new KindView(k, geometry, material);
+        return new TiledKindView(k, geometry, material);
       });
     for (const k of this.#kinds) {
-      this.root.add(k.near.mesh);
-      if (k.lod) this.root.add(k.lod.mesh);
-    }
-    // Until the camera says where it is, every mesh holds one plant, so the shaders compile with the rest.
-    for (const k of this.#kinds) {
-      k.near.finish(1);
-      k.lod?.finish(1);
+      for (const m of k.meshes) this.root.add(m);
+      k.showInitial();
     }
   }
 
   #zoom = 1;
+  #lastZoom = 1;
   #lastPos: readonly [number, number, number] | null = null;
 
   /**
-   * Keeps the meshes filled round the camera. Staggered to at most 3 kinds per
-   * frame during normal movement (most overdue first) so dozens of kinds never
-   * upload hundreds of instance buffers in a single frame and stall WebGPU's
-   * writeBuffer queue; initial fill, zoom changes and teleports (>= 64 m) fill
-   * immediately.
+   * Toggles pre-built spatial tile chunks by visibility around the camera.
+   * Re-checks every 8 m of movement (or on zoom change) — zero GPU buffer writes.
    */
   update(position: readonly [number, number, number]): void {
     if (this.#kinds.length === 0) return;
     const [x, y, z] = position;
-    const teleport = this.#lastPos === null || Math.hypot(x - this.#lastPos[0], y - this.#lastPos[1], z - this.#lastPos[2]) >= 64;
+    if (this.#lastPos !== null && this.#zoom === this.#lastZoom) {
+      const moved = Math.hypot(x - this.#lastPos[0], y - this.#lastPos[1], z - this.#lastPos[2]);
+      if (moved < 8) return;
+    }
     this.#lastPos = [x, y, z];
-    if (teleport) {
-      for (const k of this.#kinds) k.follow(x, y, z, this.#zoom);
-      return;
-    }
-    const due: { kind: KindView; u: number }[] = [];
-    for (const k of this.#kinds) {
-      const u = k.urgency(x, y, z, this.#zoom);
-      if (u === Infinity) {
-        k.follow(x, y, z, this.#zoom);
-      } else if (u >= 1) {
-        due.push({ kind: k, u });
-      }
-    }
-    if (due.length === 0) return;
-    if (due.length > 3) due.sort((a, b) => b.u - a.u);
-    const limit = Math.min(due.length, 3);
-    for (let i = 0; i < limit; i++) due[i]!.kind.follow(x, y, z, this.#zoom);
+    this.#lastZoom = this.#zoom;
+    for (const k of this.#kinds) k.update(x, y, z, this.#zoom);
   }
 
   /** The view's magnification (1 unscoped): the rings reach farther through a scope, from the next `update`. */
@@ -518,7 +763,7 @@ export class PlantsView {
   /** How many plants each level draws now, for `?stats`. */
   get drawn(): number {
     let n = 0;
-    for (const k of this.#kinds) n += (k.near.mesh.visible ? k.near.mesh.count : 0) + (k.lod?.mesh.visible ? k.lod.mesh.count : 0);
+    for (const k of this.#kinds) n += k.drawn;
     return n;
   }
 }

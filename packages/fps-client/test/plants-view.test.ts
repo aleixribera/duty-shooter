@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BufferAttribute, BufferGeometry, MeshBasicNodeMaterial, StaticDrawUsage } from 'three/webgpu';
-import { KindView, MIN_SLOTS } from '../src/plants-view';
+import { KindView, MIN_SLOTS, TiledKindView } from '../src/plants-view';
 import { PLANT_STRIDE, type PlantKind } from '../src/surfaces';
 
 /** Plants in a row along x, one every `step` m from the origin. */
@@ -107,5 +107,32 @@ describe('plants view: usage', () => {
       expect((level.mesh.geometry.getAttribute('plantExtra') as BufferAttribute).usage).toBe(StaticDrawUsage);
       expect((level.mesh.geometry.getAttribute('plantTint') as BufferAttribute).usage).toBe(StaticDrawUsage);
     }
+  });
+});
+
+describe('plants view: tiled static chunks', () => {
+  it('toggles chunk visibility by distance and zoom without touching instanceMatrix versions', () => {
+    const k = new TiledKindView(bushes(row(30, 10)), triangle, () => new MeshBasicNodeMaterial());
+    const initialVersions = k.meshes.map((m) => m.instanceMatrix.version);
+    k.update(0, 0, 0, 1);
+    const drawnNear = k.drawn;
+    expect(drawnNear).toBeGreaterThan(0);
+    // Moving far away hides every chunk without rewriting any GPU buffer.
+    k.update(5000, 0, 0, 1);
+    expect(k.drawn).toBe(0);
+    // Zooming in reaches farther chunks.
+    k.update(0, 0, 0, 4);
+    expect(k.drawn).toBeGreaterThanOrEqual(drawnNear);
+    expect(k.meshes.map((m) => m.instanceMatrix.version)).toEqual(initialVersions);
+  });
+
+  it('shows one shadow-casting chunk for warm-up and restores it after', () => {
+    const k = new TiledKindView(bushes(row(10, 10)), triangle, () => new MeshBasicNodeMaterial());
+    k.update(5000, 0, 0, 1);
+    expect(k.drawn).toBe(0);
+    const restore = k.showCasters();
+    expect(k.drawn).toBeGreaterThan(0);
+    restore();
+    expect(k.drawn).toBe(0);
   });
 });
