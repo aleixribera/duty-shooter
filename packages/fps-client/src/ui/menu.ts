@@ -9,6 +9,7 @@ import { SECTION_NAMES, SETTINGS_SCREEN_CSS, capChoices, crosshairPreview, secti
 import { MODE_NAMES, connectionError, kitCard, loadoutOptions, lobbyTile, pauseActions, weaponCard, type LobbyInfo } from './model';
 import { buildEffects, gunsmithRows, openKit, rebuild, slotLock, withBuilds, type BuildEffects, type GunsmithChoice } from './gunsmith';
 import { escapeHtml, hint, icon, installTheme } from './theme';
+import { copyText } from './clipboard';
 import { padMove, scrollArea } from './pad-focus';
 import { PROFILE_SCREEN_CSS, profileHtml, rankCorner } from './profile-screen';
 import { CHANGELOG_SCREEN_CSS, changelogHtml, type Release } from './changelog-screen';
@@ -234,6 +235,10 @@ body:has(.ds-menu:not([hidden]) .ds-pause) .ds-hud { opacity: 0; }
 .ds-pause .ds-item:focus-visible, .ds-pause .ds-item[data-pad-focus] { outline: none; }
 .ds-pause .ds-item.is-lit:focus-visible, .ds-pause .ds-item.is-lit[data-pad-focus] { --ds-edge: var(--ds-reticle); outline: 2px solid var(--ds-text-2); outline-offset: 4px; }
 .ds-pause .ds-error { margin: -12px 0 12px; }
+.ds-pause-invite { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 10px; }
+.ds-pause-invite .ds-btn { width: 100%; justify-content: flex-start; }
+.ds-pause-link { width: 100%; height: 40px; padding: 0 12px; font: inherit; font-size: var(--ds-type-small); color: var(--ds-text); background: var(--ds-ink); border: 1px solid var(--ds-line-2); border-radius: 0; }
+.ds-pause-link[hidden] { display: none; }
 .ds-keys { align-self: end; justify-self: end; width: min(560px, 100%); box-sizing: border-box; padding: 18px 20px; }
 .ds-keys dl { display: grid; grid-template-columns: max-content 1fr max-content 1fr; gap: 8px 14px; margin: 0; align-items: center; font-size: var(--ds-type-small); color: var(--ds-text-2); }
 .ds-keys dt { justify-self: start; }
@@ -463,6 +468,8 @@ export class Menu {
   #focusSet = false;
   /** The game behind the menu is the Practice Range, where every gun can be carried, open or not (PLAN item 7). */
   practice = false;
+  /** The online lobby's invite link while in an online match, shown as a Copy invite link button in Pause. */
+  invite: string | null = null;
   #matchMode: ModeId | null = null;
   readonly #padName: () => string | null;
   /** A map's name from its id. */
@@ -1298,6 +1305,42 @@ export class Menu {
     });
     item('Leave', () => this.#callbacks.leave());
     item('Quit', () => this.#callbacks.quit());
+    if (this.invite) {
+      const link = this.invite;
+      const box = h('div', '', 'ds-pause-invite');
+      const copyBtn = h('button', 'Copy invite link', 'ds-btn') as HTMLButtonElement;
+      copyBtn.type = 'button';
+      copyBtn.dataset['act'] = 'copy-invite';
+      copyBtn.setAttribute('aria-live', 'polite');
+      const linkInput = h('input', '', 'ds-pause-link') as HTMLInputElement;
+      linkInput.readOnly = true;
+      linkInput.value = link;
+      linkInput.hidden = true;
+      linkInput.setAttribute('aria-label', 'Invite link');
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      copyBtn.addEventListener('click', () => {
+        void copyText(link, linkInput.hidden ? null : linkInput).then((ok) => {
+          if (timer !== null) clearTimeout(timer);
+          if (ok) {
+            copyBtn.textContent = 'Copied';
+            linkInput.hidden = true;
+            timer = setTimeout(() => {
+              copyBtn.textContent = 'Copy invite link';
+            }, 1500);
+          } else {
+            linkInput.hidden = false;
+            linkInput.focus();
+            linkInput.select();
+            copyBtn.textContent = 'Select to copy';
+            timer = setTimeout(() => {
+              copyBtn.textContent = 'Copy invite link';
+            }, 2500);
+          }
+        });
+      });
+      box.append(copyBtn, linkInput);
+      col.append(box);
+    }
     wrap.append(col);
     const keys = h('div', '', 'ds-keys ds-plate');
     const b = this.#settings.bindings;

@@ -341,6 +341,7 @@ async function startGame(canvas: HTMLCanvasElement, status: HTMLElement, forceWe
 
   /** An offline session on `id`, once its lighting is in. */
   const playOffline = async (id: MapId) => {
+    menu.invite = null;
     await whenLoaded(id);
     useMap(id);
     menu.loading(`Loading ${load(id).map.name}`, null);
@@ -352,6 +353,7 @@ async function startGame(canvas: HTMLCanvasElement, status: HTMLElement, forceWe
   const matchTime = import.meta.env.DEV ? Number(params.get('matchtime')) || undefined : undefined;
   /** An offline match against bots on `id`, once its lighting is in. */
   const playBots = async (id: MapId, mode: ModeId, botsPerTeam: number, hvb: boolean, skill: BotSkill) => {
+    menu.invite = null;
     menu.loading('Bot Match', null);
     await whenLoaded(id);
     useMap(id);
@@ -391,7 +393,9 @@ async function startGame(canvas: HTMLCanvasElement, status: HTMLElement, forceWe
         if (attempt !== joinAttempt) return;
         menu.connecting(2);
         // The game ticks the client, which is what reads the server's answer; the frame loop reports a refusal or a drop.
-        lobbyPage.invite = inviteLink(lobby?.kind === 'server' && lobby.public ? '' : passphrase);
+        const link = inviteLink(lobby?.kind === 'server' && lobby.public ? '' : passphrase);
+        lobbyPage.invite = link;
+        menu.invite = link;
         const next = new engine!.OnlineDriver({ server: serverWebSocketUrl(lobbyPath('ws')), solids: load(id).solids, ladders: load(id).map.ladders ?? [], terrain: load(id).map.terrain, name, passphrase, seatKey: SEAT_KEY, loadout: matchLoadout(), ...(mode ? { mode } : {}), ...(bots === null ? {} : { bots }) });
         useMap(id);
         play(next);
@@ -461,6 +465,7 @@ async function startGame(canvas: HTMLCanvasElement, status: HTMLElement, forceWe
     botLobbyOpen = false;
     royalePre = false;
     menu.practice = false;
+    menu.invite = null;
     royalePage.hide();
     game?.setDriver(null);
     if (game) game.paused = true;
@@ -580,6 +585,7 @@ async function startGame(canvas: HTMLCanvasElement, status: HTMLElement, forceWe
     if (attempt !== joinAttempt) return link.stop();
     pendingSquads = royale.squads;
     lobbyPage.invite = null;
+    menu.invite = null;
     const next = new engine!.LocalRoyaleDriver({ server: link.connection, stop: link.stop, solids: load(id).solids, ladders: load(id).map.ladders ?? [], terrain: load(id).map.terrain, name, loadout: matchLoadout() });
     driver = next;
     game.setDriver(next);
@@ -630,6 +636,7 @@ async function startGame(canvas: HTMLCanvasElement, status: HTMLElement, forceWe
       }
       pendingSquads = royaleOpens(status) ? royale.squads : null;
       lobbyPage.invite = null;
+      menu.invite = null;
       const next = new engine!.OnlineDriver({ server: serverWebSocketUrl('royale/ws'), solids: load(id).solids, ladders: load(id).map.ladders ?? [], terrain: load(id).map.terrain, name, passphrase, seatKey: SEAT_KEY, loadout: matchLoadout(), mode: 'battle-royale' });
       // No pointer lock yet: the lobby comes first, and the match takes the pointer when it starts.
       driver = next;
@@ -766,6 +773,7 @@ async function startGame(canvas: HTMLCanvasElement, status: HTMLElement, forceWe
     botLobbyOpen = true;
     menu.hide();
     lobbyPage.invite = null;
+    menu.invite = null;
     lobbyPage.show(botView());
     followPick(true);
     void routesOf(botSetup.mapId);
@@ -914,7 +922,7 @@ async function startGame(canvas: HTMLCanvasElement, status: HTMLElement, forceWe
     } else {
       if (royalePage.open) royalePage.hide();
       royalePre = royaleSession = false;
-      const view: LobbyView = { lobby: match.lobby, phase: match.phase, selfId: driver.selfId, names, pings: driver.pings, mode: match.mode, result: match.result, teamScores: match.teamScores, loading: loadingName, reconnecting, private: privateCode !== null };
+      const view: LobbyView = { lobby: match.lobby, phase: match.phase, selfId: driver.selfId, names, pings: driver.pings, mode: match.mode, result: match.result, teamScores: match.teamScores, loading: loadingName, reconnecting, private: privateCode !== null, roomCode: privateCode };
       lobbyPage.show(view);
     }
     if (match.phase !== 'lobby' && lobbyJoin && entry.ready) {

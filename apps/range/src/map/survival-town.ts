@@ -855,8 +855,8 @@ function buildStencils(sides: readonly Side[]): Stencil[] {
       ];
     };
     const name = `STRUCTURE ${i + 1}`;
-    // The back door and its frame run from x -4 to DOOR_W + 0.08 past it, and the window's left shutter starts at 0.45: the wall between.
-    const backMark = (-4 + DOOR_W + 0.08 + 0.45) / 2;
+    // Under the deck, tucked between the middle deck post's sightline from spawn (-1.34 on this wall) and the window's left shutter (0.45).
+    const backMark = -0.45;
     return [
       // Over the garage door: between its frame's head (2.48) and the wall's top trim.
       paint([(-15.5 + -9.5) / 2, 2.73, side.z(G.d0 - h)], front, 5, 0.4, [{ text: name, size: 0.24 }], STENCIL_BLACK, 101),
@@ -865,8 +865,8 @@ function buildStencils(sides: readonly Side[]): Stencil[] {
       // High on the garage's back wall at its west end, over the air conditioner and clear of the deck stairs in front: the
       // number large enough to read from the spawn behind the house, 20 m off.
       paint([-15.2, 2.42, side.z(G.d1 + h)], back, 3.6, 0.8, [{ text: name, size: 0.38 }], STENCIL_BLACK, 301),
-      // Under the deck, between the back door and the window's shutter.
-      paint([backMark, 1.75, side.z(M.d1 + h)], back, 2.9, 1.2, survey(backMark, M.d1 + h, 0.32), STENCIL_RED, 401),
+      // Under the deck, clear of the deck support post and the window's shutter.
+      paint([backMark, 1.75, side.z(M.d1 + h)], back, 1.75, 1.1, survey(backMark, M.d1 + h, 0.24), STENCIL_RED, 401),
     ];
   });
 }

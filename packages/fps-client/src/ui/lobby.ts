@@ -3,6 +3,7 @@ import type { PadNav } from '../gamepad';
 import { padSeen } from '../touch/mode';
 import { MODE_BLURBS, MODE_NAMES, TEAMS, botMatchSides, lastMatch, lobbyFill, lobbySeats, lobbySides, matchSize, pingTone, randomLobbyPick } from './model';
 import { escapeHtml, hint, icon, installTheme, patchHtml } from './theme';
+import { copyText } from './clipboard';
 import { padMove, scrollArea } from './pad-focus';
 
 const CSS = `
@@ -69,6 +70,7 @@ const CSS = `
 .ds-lobby .invite { display: flex; }
 .ds-lobby .invite input { flex: 1; min-width: 0; height: 44px; padding: 0 12px; font: inherit; font-size: var(--ds-type-body); color: var(--ds-text); background: var(--ds-ink); border: 1px solid var(--ds-line-2); border-right: 0; border-radius: 0; }
 .ds-lobby .invite .ds-btn { border-radius: 0; }
+.ds-lobby .room-code b { letter-spacing: 0.16em; }
 /* The host's controls on a person's seat: Move to the other side, Kick. Square, as every control, and 44 px tall. */
 .ds-lobby .seat .acts { flex: none; display: flex; gap: 8px; margin-right: -10px; }
 .ds-lobby .seat .acts .ds-btn { padding: 0 12px; font-size: var(--ds-type-small); }
@@ -139,6 +141,8 @@ export interface LobbyView {
   readonly skill?: BotSkill;
   /** A private lobby of this page's own (`?lobby=`), rather than the public one. */
   readonly private?: boolean;
+  /** Short room code shown in the Private lobby header so friends on voice chat can read it aloud. */
+  readonly roomCode?: string | null;
 }
 
 export interface LobbyCallbacks {
@@ -176,8 +180,10 @@ export class LobbyPage {
   /** The link that brings a friend here, shown with a Copy button; none when null. */
   invite: string | null = null;
   #html = '';
-  /** Until when the invite's Copy button says Copied. */
+  /** State and expiry for the invite Copy button feedback. */
+  #copyState: 'idle' | 'copied' | 'select' = 'idle';
   #copiedUntil = 0;
+  #copyTimer: ReturnType<typeof setTimeout> | null = null;
   #view: LobbyView | null = null;
 
   constructor(parent: HTMLElement, callbacks: LobbyCallbacks, options: { readonly map: (id: string) => LobbyMap }) {
@@ -277,10 +283,25 @@ export class LobbyPage {
     else if (act === 'settings') this.#callbacks.settings();
     else if (act === 'leave') this.#callbacks.leave();
     else if (act === 'copy' && this.invite) {
-      void navigator.clipboard?.writeText(this.invite).catch(() => {});
-      this.#copiedUntil = performance.now() + 1500;
-      if (this.#view) this.show(this.#view);
-      setTimeout(() => this.#view && this.open && this.show(this.#view), 1600);
+      const link = this.invite;
+      const input = this.#root.querySelector<HTMLInputElement>('.invite input');
+      void copyText(link, input).then((ok) => {
+        this.#copyState = ok ? 'copied' : 'select';
+        const duration = ok ? 1500 : 2500;
+        this.#copiedUntil = performance.now() + duration;
+        if (this.#copyTimer !== null) clearTimeout(this.#copyTimer);
+        if (this.#view && this.open) this.show(this.#view);
+        if (!ok) {
+          const liveInput = this.#root.querySelector<HTMLInputElement>('.invite input');
+          liveInput?.focus();
+          liveInput?.select();
+        }
+        this.#copyTimer = setTimeout(() => {
+          this.#copyTimer = null;
+          this.#copyState = 'idle';
+          if (this.#view && this.open) this.show(this.#view);
+        }, duration + 100);
+      });
     }
   }
 
@@ -394,9 +415,9 @@ export class LobbyPage {
         return `<button type="button" data-act="map" data-value="${id}" data-key="map-${id}" class="${on ? 'on' : ''}" style="${m.image ? `background-image:url('${m.image}')` : ''}" aria-pressed="${on}"${lock}><b>${escapeHtml(m.name)}</b></button>`;
       })
       .join('');
-    const copied = performance.now() < this.#copiedUntil;
+    const copyLabel = inviteCopyLabel(this.#copyState, performance.now() < this.#copiedUntil);
     const invite = this.invite && !offline
-      ? `<div><span class="ds-field-label">Invite link</span><div class="invite"><input readonly value="${escapeHtml(this.invite)}" aria-label="Invite link"><button type="button" class="ds-btn" data-act="copy" data-key="copy" aria-live="polite">${copied ? 'Copied' : 'Copy'}</button></div></div>`
+      ? `<div><span class="ds-field-label">Invite link</span><div class="invite"><input readonly value="${escapeHtml(this.invite)}" aria-label="Invite link"><button type="button" class="ds-btn" data-act="copy" data-key="copy" aria-live="polite">${copyLabel}</button></div></div>`
       : '';
     const start = reconnecting
       ? `<button type="button" class="ds-btn primary big" disabled>Reconnecting…</button>`
@@ -417,9 +438,11 @@ export class LobbyPage {
     const fill = sided ? '' : offline ? `Bots fill the match to ${matchSize(l.mode, l.bots)}.` : lobbyFill(l);
     const hints = `<div class="ds-hints grow">${hint('↑↓', '✥', 'Move')}${hint('Enter', '✕', 'Select')}</div>`;
 
+    const roomChip = lobbyRoomCodeChip(v);
+
     return `<div class="ds-page${offline ? ' solo' : ''}">
 <header><div class="heading"><h1>${offline ? 'Bot Match' : v.private ? 'Private lobby' : 'Lobby'}</h1></div>
-<div class="aside">${who ? `<span class="ds-state busy" role="status">${who}</span>` : ''}</div></header>
+<div class="aside">${roomChip}${who ? `<span class="ds-state busy" role="status">${who}</span>` : ''}</div></header>
 <div class="body">
 <section><h2 class="ds-h2">Players${offline ? '' : ` <small>${peopleText}${bots > 0 ? ` + ${bots} ${bots === 1 ? 'bot' : 'bots'}` : ''} · ${people + bots} of ${l.capacity} seats</small>`}</h2>${seatsBlock}${fill ? `<p class="note">${escapeHtml(fill)}</p>` : ''}${lobbyActs}${lastHtml}</section>
 <aside class="match">
@@ -436,6 +459,18 @@ ${hints}${start}</footer>
 }
 
 const SKILL_NAMES: Readonly<Record<BotSkill, string>> = { easy: 'Easy', normal: 'Normal', hard: 'Hard' };
+
+/** Header chip showing the short room code in a private online lobby so friends on voice chat can read it aloud. */
+export function lobbyRoomCodeChip(v: Pick<LobbyView, 'offline' | 'private' | 'roomCode'>): string {
+  if (v.offline || !v.private || !v.roomCode) return '';
+  return `<span class="ds-chip room-code" aria-label="Room code ${escapeHtml(v.roomCode)}">Code <b>${escapeHtml(v.roomCode)}</b></span>`;
+}
+
+/** Label for the lobby invite Copy button: only shows Copied when a copy actually succeeded. */
+export function inviteCopyLabel(state: 'idle' | 'copied' | 'select', active: boolean): string {
+  if (!active) return 'Copy';
+  return state === 'copied' ? 'Copied' : state === 'select' ? 'Select to copy' : 'Copy';
+}
 
 /** Two-digit seat numbers: 01, 02 ... */
 function pad(n: number): string {

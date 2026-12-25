@@ -53,6 +53,28 @@ describe('spawn rules', () => {
     expect(ffa.chooseSpawn('p9', ctx)).toBe(seen);
   });
 
+  it('prefers hidden spawns at least 11 m from living enemies over 8–11 m corner spawns, while keeping 8 m as the hard floor', () => {
+    const longWall = createWorld([FLOOR, box({ min: [10, 0, -30], max: [10.4, 4, 30], material: 'brick' })]);
+    const enemy = { position: [5, 0, 0] as Vec3, team: 1 };
+    // Both behind the wall (out of sight): 9.5 m away vs 15 m away (within SAFE_ENOUGH = 10 m of each other).
+    const nearHidden = at(14.5, 0);
+    const farHidden = at(20, 0);
+    const ctxBoth = { ...context([enemy], [nearHidden, farHidden]), world: longWall };
+    for (let s = 1; s <= 12; s++) {
+      const ffa = new FreeForAll({ random: seeded(s) });
+      ffa.start([{ id: 'p1', name: 'enemy', team: null }, { id: 'p9', name: 'me', team: null }]);
+      ffa.chooseSpawn('p1', ctxBoth);
+      expect(ffa.chooseSpawn('p9', ctxBoth)).toBe(farHidden);
+    }
+    // Soft tier only: when the only hidden spawn is 9.5 m away and the other is in plain sight 25 m away, stay hidden.
+    const seenFar = at(-20, 0);
+    const ctxSoft = { ...context([enemy], [nearHidden, seenFar]), world: longWall };
+    const ffaSoft = new FreeForAll({ random: () => 0 });
+    ffaSoft.start([{ id: 'p1', name: 'enemy', team: null }, { id: 'p9', name: 'me', team: null }]);
+    ffaSoft.chooseSpawn('p1', ctxSoft);
+    expect(ffaSoft.chooseSpawn('p9', ctxSoft)).toBe(nearHidden);
+  });
+
   it("doesn't put a player back on the spot of either of their last two spawns", () => {
     // All in the enemy's sight, so only distance and the player's own history tell them apart.
     const spawns = [at(30, 10), at(30, 20), at(30, -20), at(-10, 30)];
