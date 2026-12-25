@@ -30,3 +30,16 @@ describe("the pause menu's buttons", () => {
     }
   });
 });
+
+describe('Backlit loadout tiles and details card', () => {
+  it('draw loadout and mode tiles as Backlit cut-corner plates', () => {
+    const base = props('.ds-mode');
+    for (const p of ['--ds-ch', '--ds-edge', '--ds-fill', 'background', 'border']) expect(base, p).toContain(p);
+    const lit = props('.ds-mode.on');
+    for (const p of ['--ds-edge', '--ds-edge-w', '--ds-fill']) expect(lit, p).toContain(p);
+  });
+
+  it('keep no hardcoded navy box background in MENU_CSS', () => {
+    expect(MENU_CSS).not.toContain('rgb(18 22 29');
+  });
+});

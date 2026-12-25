@@ -17,9 +17,9 @@ export const PROFILE_SCREEN_CSS = `
 .ds-prof { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 32px 48px; max-width: 1320px; align-items: start; }
 .ds-prof section + section { margin-top: 32px; }
 .ds-prof .ds-h2 small { text-align: right; }
-.ds-prof .rank { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 20px; align-items: end; }
+.ds-prof .rank { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 20px; align-items: start; }
 .ds-prof .rank > .ds-label { grid-column: 1 / -1; }
-.ds-prof .rank .n { font-family: var(--ds-font-display); font-size: calc(var(--ds-type-display) * 1.4); line-height: 0.8; font-weight: 700; }
+.ds-prof .rank .n { font-family: var(--ds-font-display); font-size: calc(var(--ds-type-display) * 1.4); line-height: 0.85; padding-top: 2px; font-weight: 700; }
 .ds-prof .rank .t { font-family: var(--ds-font-display); margin-bottom: 10px; font-size: var(--ds-type-heading); line-height: 1; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
 .ds-prof .rank .xp { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 16px; margin-top: 8px; font-size: var(--ds-type-body); color: var(--ds-text-2); }
 .ds-prof .rank .xp b { color: var(--ds-text); font-weight: 700; }

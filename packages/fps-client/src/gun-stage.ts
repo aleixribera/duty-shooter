@@ -1,5 +1,5 @@
 import { STATS, type Attachments, type OpticId, type WeaponId } from '@duty-shooter/fps-core';
-import { ACESFilmicToneMapping, Box3, DirectionalLight, Group, PerspectiveCamera, PMREMGenerator, Scene, Vector2, Vector3, WebGPURenderer, type Mesh, type Object3D } from 'three/webgpu';
+import { ACESFilmicToneMapping, Box3, DirectionalLight, Group, HemisphereLight, PerspectiveCamera, PMREMGenerator, Scene, Vector2, Vector3, WebGPURenderer, type Mesh, type Object3D } from 'three/webgpu';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { GunStage } from './ui/menu';
@@ -132,7 +132,14 @@ export class LoadoutGunStage implements GunStage {
     key.position.set(1.5, 2.5, 2);
     const rim = new DirectionalLight(0xffe2b8, 1.6);
     rim.position.set(-2, 0.8, -2.5);
-    this.#scene.add(key, rim, this.#turntable);
+    // Soft fill so the first 3D frame reads clearly before the PMREM reflection map finishes baking.
+    const fill = new HemisphereLight(0xdce2ec, 0x2a2622, 0.7);
+    this.#scene.add(key, rim, fill, this.#turntable);
+  }
+
+  /** Starts loading gun `id`'s asset without starting the renderer or compiling shaders. */
+  prefetch(id: WeaponId): void {
+    this.#gun(id);
   }
 
   show(id: WeaponId, kit: Attachments | undefined, camo: CamoId | null = null, reticles?: Reticles): void {
@@ -391,11 +398,15 @@ export class LoadoutGunStage implements GunStage {
       renderer.toneMapping = ACESFilmicToneMapping;
       renderer.toneMappingExposure = 0.85;
       renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-      const pmrem = new PMREMGenerator(renderer);
-      this.#scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-      this.#scene.environmentIntensity = 0.45;
-      pmrem.dispose();
       this.#renderer = renderer;
+      // Bake the room reflection map after the renderer is live so the first 3D frame never waits on PMREM convolution.
+      queueMicrotask(() => {
+        if (this.#failed || !this.#renderer) return;
+        const pmrem = new PMREMGenerator(renderer);
+        this.#scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+        this.#scene.environmentIntensity = 0.45;
+        pmrem.dispose();
+      });
     })().catch((error: unknown) => {
       this.#failed = true;
       console.warn('The Loadout screen draws no gun:', error);

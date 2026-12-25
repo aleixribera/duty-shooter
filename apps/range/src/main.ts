@@ -948,8 +948,10 @@ async function startGame(canvas: HTMLCanvasElement, status: HTMLElement, forceWe
   // The engine, a piece at a time: the menus stay live between the pieces.
   await nextPaint();
   engine = await engineLoading;
-  // The Loadout screen's gun in 3D: its renderer is made the first time the screen shows a gun.
+  // The Loadout screen's gun in 3D: its renderer is made the first time the screen shows a gun,
+  // while its primary model starts downloading immediately so opening Loadout never waits on network.
   menu.gunStage = new engine.LoadoutGunStage({ forceWebGL });
+  menu.prefetchLoadout();
   // `?soldiers=near|mid|far`: every soldier at one level, to look at it up close.
   const soldiers = params.get('soldiers');
   if (soldiers === 'near' || soldiers === 'mid' || soldiers === 'far') engine.showSoldiersAt(soldiers);

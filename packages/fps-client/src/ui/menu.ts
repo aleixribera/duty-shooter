@@ -111,18 +111,21 @@ export const MENU_CSS = `
 
 /* Page content: columns, cards, facts and fields. */
 .ds-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 420px); gap: 40px; align-items: start; }
-.ds-box { padding: 18px; background: rgb(18 22 29 / 0.88); }
+.ds-box { padding: 20px; }
 .ds-box + .ds-box { margin-top: 16px; }
 .ds-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; background: var(--ds-line); border: 1px solid var(--ds-line); margin: 0 0 24px; }
 .ds-facts div { background: var(--ds-panel); padding: 12px 16px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .ds-facts span:last-child { font-family: var(--ds-font-display); font-size: var(--ds-type-heading); line-height: 1.1; font-weight: 700; letter-spacing: 0.01em; overflow-wrap: anywhere; }
 .ds-modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; }
-.ds-mode { padding: 12px 14px; text-align: left; background: var(--ds-panel); border: 1px solid var(--ds-line); transition: border-color var(--ds-fast), background-color var(--ds-fast); }
-.ds-mode b { display: block; font-size: var(--ds-type-body); line-height: 1.1; text-transform: uppercase; letter-spacing: 0.03em; }
+.ds-mode { --ds-ch: 10px; --ds-edge: var(--ds-plate-edge); --ds-edge-w: 1px; --ds-fill: var(--ds-plate); position: relative; isolation: isolate; padding: 12px 14px; text-align: left; background: none; border: 0; color: var(--ds-text); transition: color var(--ds-fast); }
+.ds-mode::before, .ds-mode::after { content: ''; position: absolute; z-index: -1; pointer-events: none; clip-path: polygon(var(--ds-ch) 0, 100% 0, 100% calc(100% - var(--ds-ch)), calc(100% - var(--ds-ch)) 100%, 0 100%, 0 var(--ds-ch)); }
+.ds-mode::before { inset: 0; background: var(--ds-edge); }
+.ds-mode::after { inset: var(--ds-edge-w); background: var(--ds-fill); }
+.ds-mode b { font-family: var(--ds-font-display); display: block; font-size: var(--ds-type-body); line-height: 1.1; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
 .ds-mode span { font-size: var(--ds-type-small); color: var(--ds-text-2); }
-.ds-mode:hover { background: var(--ds-raised); }
-.ds-mode.on { border-color: var(--ds-light-edge); box-shadow: inset 0 0 0 1px var(--ds-light-edge); background: var(--ds-plate-lit); }
-.ds-mode:focus-visible, .ds-mode[data-pad-focus] { outline: 2px solid var(--ds-light-half); outline-offset: 2px; }
+.ds-mode:not(.locked):not(.on):hover, .ds-mode:not(.locked):not(.on):focus-visible, .ds-mode:not(.locked):not(.on)[data-pad-focus] { --ds-edge: var(--ds-light-half); --ds-fill: var(--ds-raised); outline: none; }
+.ds-mode.on { --ds-edge: var(--ds-light-edge); --ds-edge-w: 2px; --ds-fill: var(--ds-plate-lit); filter: drop-shadow(0 0 10px var(--ds-light-halo)); }
+.ds-mode.on:focus-visible, .ds-mode.on[data-pad-focus] { --ds-edge: var(--ds-reticle); outline: 2px solid var(--ds-text-2); outline-offset: 4px; }
 .ds-field { display: block; margin: 0 0 16px; }
 .ds-field input { display: block; width: 100%; height: 46px; padding: 0 14px; background: var(--ds-ink); color: var(--ds-text); border: 1px solid var(--ds-line-2); border-radius: 0; font: 700 var(--ds-type-body) var(--ds-font); letter-spacing: 0.02em; transition: border-color var(--ds-fast); }
 .ds-field input:focus { border-color: var(--ds-light); outline: none; }
@@ -152,7 +155,7 @@ export const MENU_CSS = `
 .ds-slider input { flex: 1; min-width: 0; height: 32px; margin: 0; background: transparent; appearance: none; -webkit-appearance: none; cursor: pointer; }
 .ds-slider input::-webkit-slider-runnable-track { height: 4px; background: linear-gradient(90deg, var(--ds-light) var(--p, 50%), var(--ds-line-2) var(--p, 50%)); border-radius: 0; }
 .ds-slider input::-moz-range-track { height: 4px; background: linear-gradient(90deg, var(--ds-light) var(--p, 50%), var(--ds-line-2) var(--p, 50%)); border-radius: 0; }
-.ds-slider input::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 20px; margin-top: -8px; background: var(--ds-text); border: 0; border-radius: 0; box-shadow: 0 0 0 3px rgb(7 9 13 / 0.6); }
+.ds-slider input::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 20px; margin-top: -8px; background: var(--ds-text); border: 0; border-radius: 0; box-shadow: 0 0 0 3px var(--ds-shadow); }
 .ds-slider input::-moz-range-thumb { width: 14px; height: 20px; background: var(--ds-text); border: 0; border-radius: 0; }
 /* A thumb's reach: the whole row height on touch, with a bigger thumb, so a slider is not a 20px strip to hit. */
 @media (pointer: coarse) { .ds-slider input { height: 44px; } .ds-slider input::-webkit-slider-thumb { width: 22px; height: 30px; margin-top: -13px; } .ds-row select, .ds-bind { min-height: 44px; } }
@@ -180,7 +183,7 @@ export const MENU_CSS = `
 .ds-gun .role { margin: 8px 0 18px; color: var(--ds-text-2); font-size: var(--ds-type-body); }
 .ds-bars { display: grid; grid-template-columns: 110px 1fr 82px; gap: 12px 12px; align-items: center; font-size: var(--ds-type-small); }
 .ds-bars .k { color: var(--ds-text-3); text-transform: uppercase; font-size: var(--ds-type-small); letter-spacing: 0.14em; }
-.ds-bars .bar { height: 6px; background: rgb(255 255 255 / 0.08); overflow: hidden; }
+.ds-bars .bar { height: 6px; background: var(--ds-track); overflow: hidden; }
 .ds-bars .bar i { display: block; height: 100%; background: var(--ds-light); transition: width 160ms var(--ds-ease); }
 .ds-bars .v { text-align: right; font-weight: 700; color: var(--ds-text); }
 /* The gunsmith (ticket 19): under a gun's tiles, one row per slot it takes, the slot's name and its three choices. */
@@ -189,7 +192,7 @@ export const MENU_CSS = `
 /* Over the page's scrim, not a solid panel: the second text colour. */
 .ds-smith-row > .ds-label { margin: 0; color: var(--ds-text-2); }
 .ds-kit.ds-smith-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0; }
-.ds-kit.ds-smith-tiles .ds-mode { min-height: 56px; padding: 8px 12px; }
+.ds-kit.ds-smith-tiles .ds-mode { --ds-ch: 8px; min-height: 56px; padding: 8px 12px; }
 /* The kept loadouts: three tiles, each its name and the guns it carries. */
 .ds-kit.ds-sets { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .ds-kit.ds-sets .ds-mode span { letter-spacing: 0.04em; text-transform: none; }
@@ -203,9 +206,10 @@ export const MENU_CSS = `
 .ds-stage canvas, .ds-stage img { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .ds-stage img { object-fit: contain; pointer-events: none; }
 .ds-stage img[hidden] { display: none; }
-.ds-mode.locked { cursor: not-allowed; background: var(--ds-ink); }
+.ds-mode.locked { cursor: not-allowed; --ds-edge: var(--ds-line); --ds-fill: var(--ds-ink); }
 .ds-mode.locked b { color: var(--ds-text-2); }
-.ds-mode.locked:hover { background: var(--ds-ink); }
+.ds-mode.locked span { color: var(--ds-text-3); }
+.ds-mode.locked:focus-visible, .ds-mode.locked[data-pad-focus] { --ds-edge: var(--ds-plate-edge); outline: none; }
 /* What a build gives and what it costs, the gun's own figures, two columns under the bars. */
 .ds-fx { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 20px; }
 .ds-fx ul { margin: 6px 0 0; padding: 0; list-style: none; font-size: var(--ds-type-body); color: var(--ds-text); font-variant-numeric: tabular-nums; }
@@ -214,7 +218,7 @@ export const MENU_CSS = `
 
 /* Pause: a column of actions over the paused game, and the controls beside it. */
 .ds-pause { position: absolute; inset: 0; display: grid; grid-template-columns: minmax(300px, 440px) minmax(0, 1fr); gap: 56px; padding: 56px;
-  background: linear-gradient(90deg, rgb(7 9 13 / 0.94) 0%, rgb(7 9 13 / 0.78) 40%, rgb(7 9 13 / 0.55) 100%); overflow-y: auto; }
+  background: linear-gradient(90deg, rgb(6 7 8 / 0.94) 0%, rgb(6 7 8 / 0.78) 40%, rgb(6 7 8 / 0.55) 100%); overflow-y: auto; }
 /* The HUD under it goes: its readouts would sit behind the actions and the key hints. */
 body:has(.ds-menu:not([hidden]) .ds-pause) .ds-hud { opacity: 0; }
 .ds-pause .col { display: flex; flex-direction: column; gap: 6px; }
@@ -245,7 +249,7 @@ html.ds-touch .ds-keys .touch-list { display: grid; }
 .ds-pause footer { grid-column: 1 / -1; align-self: end; }
 
 /* Dialogs: loading, connecting, errors, tips. Set like a title card at the lower left over the world, as the main menu is, the scrim heavy where the words are. */
-.ds-dim { position: absolute; inset: 0; background: linear-gradient(90deg, rgb(7 9 13 / 0.94) 0%, rgb(7 9 13 / 0.8) 45%, rgb(7 9 13 / 0.5) 100%); }
+.ds-dim { position: absolute; inset: 0; background: linear-gradient(90deg, rgb(6 7 8 / 0.94) 0%, rgb(6 7 8 / 0.8) 45%, rgb(6 7 8 / 0.5) 100%); }
 .ds-panel { position: absolute; left: var(--ds-gutter); bottom: 72px; box-sizing: border-box; width: min(620px, calc(100vw - 2 * var(--ds-gutter))); max-height: calc(100vh - 96px); overflow: auto; padding: 24px 28px 26px; animation: ds-in var(--ds-slow) var(--ds-ease) both; }
 .ds-panel.error { --ds-edge: var(--ds-alert); --ds-edge-w: 2px; }
 .ds-panel h2 { margin: 0 0 16px; font-family: var(--ds-font-display); font-size: var(--ds-type-title); line-height: 0.92; font-weight: 700; letter-spacing: 0.03em; text-transform: uppercase; overflow-wrap: anywhere; }
@@ -283,6 +287,7 @@ html.ds-touch .ds-keys .touch-list { display: grid; }
   .ds-panel { padding: 18px 16px 20px; } .ds-panel h2 { font-size: calc(var(--ds-type-title) * 0.85); overflow-wrap: normal; }
   .ds-btns .ds-btn { flex: 1 1 140px; min-width: 0; }
   .ds-kit { grid-template-columns: repeat(2, 1fr); }
+  .ds-mode.on { filter: none; }
   .ds-smith-row { grid-template-columns: minmax(0, 1fr); gap: 6px; }
   .ds-fx { grid-template-columns: minmax(0, 1fr); }
   .ds-tabs { order: 3; flex-basis: 100%; overflow-x: auto; }
@@ -386,6 +391,8 @@ export interface GunStage {
   readonly element: HTMLElement;
   /** Shows the gun `id` with what is fitted on it and its camo, turning. */
   show(id: WeaponId, kit: Attachments | undefined, camo?: CamoId | null, reticles?: Reticles): void;
+  /** Starts fetching gun `id`'s asset ahead of time (no GPU work), so first open doesn't wait on the download. */
+  prefetch?(id: WeaponId): void;
   /** Gets gun `id`, dressed so, ready to show at once, drawing nothing; it gives up once `wanted` turns false. */
   warm(id: WeaponId, kit: Attachments | undefined, camo?: CamoId | null, reticles?: Reticles, wanted?: () => boolean): Promise<void>;
   /** Stops drawing: the screen closed. */
@@ -779,6 +786,11 @@ export class Menu {
   loadout(back: 'pause' | 'game' | 'lobby' | 'main'): void {
     this.#loadoutBack = back;
     this.show('loadout');
+  }
+
+  /** Starts fetching the primary gun's asset in the background (no GPU work), so opening Loadout never waits on the download. */
+  prefetchLoadout(): void {
+    this.gunStage?.prefetch?.(this.#settings.loadout.primary);
   }
 
   /**
@@ -1202,7 +1214,7 @@ export class Menu {
     // Nothing to join, so nothing to fill in.
     if (!t.online) right.remove();
     right.append(h('h2', 'Your details', 'ds-h2'));
-    const box = h('div', '', 'ds-box');
+    const box = h('div', '', 'ds-box ds-plate');
     right.append(box);
     const field = (label: string, input: HTMLInputElement) => {
       const wrap = h('label', '', 'ds-field');
@@ -1395,7 +1407,7 @@ export class Menu {
     const right = h('section');
     cols.append(left, right);
     const options = loadoutOptions();
-    const card = h('div', '', 'ds-gun ds-box');
+    const card = h('div', '', 'ds-gun ds-box ds-plate');
     const kills = (id: WeaponId) => this.#profile?.profile.weapons[id]?.kills ?? 0;
     /** The gun in 3D over the card, turning, with what is fitted on it. */
     /** The camo gun `id` wears now: the one picked, while its Mastery has earned it. */

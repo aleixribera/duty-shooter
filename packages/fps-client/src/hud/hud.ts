@@ -197,8 +197,10 @@ const CSS = `
 .ds-overlay .k { color: var(--ds-text-2); font-size: var(--ds-type-small); }
 .ds-board { position: absolute; z-index: 2; left: 50%; top: calc(142px + var(--ds-safe-t)); max-height: calc(100vh - 332px); overflow: hidden; transform: translateX(-50%); width: min(920px, calc(100vw - 64px)); padding: 0; display: none; --ds-fill: var(--ds-plate-solid); text-shadow: none; animation: ds-fade 100ms ease-out; }
 .ds-hud.boarded .ds-feed, .ds-hud.boarded .ds-round, .ds-hud.boarded .ds-center, .ds-hud.boarded .ds-prompt { visibility: hidden; }
-.ds-board > header { display: flex; justify-content: space-between; align-items: baseline; padding: 14px 20px 12px; border-bottom: 1px solid var(--ds-line); }
+.ds-board > header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 4px 16px; padding: 14px 20px 12px; border-bottom: 1px solid var(--ds-line); }
+.ds-board > header .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; min-width: 0; }
 .ds-board > header b { font-family: var(--ds-font-display); font-size: var(--ds-type-heading); letter-spacing: 0.04em; text-transform: uppercase; }
+.ds-board > header .goal { font-size: var(--ds-type-small); color: var(--ds-text-2); }
 .ds-board > header span { font-size: var(--ds-type-small); color: var(--ds-text-2); }
 .ds-board > header b, .ds-board > header .ds-label { flex: none; }
 .ds-board .cols { padding: 14px 20px 18px; }
@@ -1512,8 +1514,9 @@ export function boardHtml(state: HudState): string {
           `<tr class="${r.id === state.selfId ? 'you' : ''}"><td class="place">${r.place}</td><td>${playerName(r.name, r.bot)}</td>${cells(r)}<td>${r.deaths}</td><td>${r.assists}</td>${pinged ? `<td class="ping">${r.ping === null ? '–' : r.ping}</td>` : ''}</tr>`,
       )
       .join('')}</table>`;
-  // The title stands alone (review 2026-11-14c): what wins is said in the opening countdown and kept in the match bar ("FFA · 30").
-  const header = `<header><b>${escape(MODE_NAMES[mode] ?? mode)}</b><span class="ds-label">${state.scores.length} players</span></header>`;
+  // DESIGN.md (Scoreboard): header names the mode and, beside it, the match's goal in one line.
+  const goal = state.match?.status ? goalLine(state.match.status) : '';
+  const header = `<header><div class="head"><b>${escape(MODE_NAMES[mode] ?? mode)}</b>${goal ? `<span class="goal">${escape(goal)}</span>` : ''}</div><span class="ds-label">${state.scores.length} players</span></header>`;
   if (board.kind === 'ffa') return `${header}<div class="cols one"><div>${table(board.rows)}</div></div>`;
   return `${header}<div class="cols">${board.teams
     .map((t) => `<div><h3 class="ds-t${t.team}"><span>${TEAMS[t.team]!.mark} ${TEAMS[t.team]!.name}</span><span class="total">${t.score}</span></h3>${table(t.rows)}</div>`)

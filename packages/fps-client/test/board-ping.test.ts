@@ -37,3 +37,11 @@ describe('the scoreboard’s lead column', () => {
     expect(html).toContain('<td class="lead">1,200</td><td>8</td>');
   });
 });
+
+describe('the scoreboard’s header goal line', () => {
+  it('shows the match goal beside the mode name', () => {
+    const html = boardHtml(state({}));
+    expect(html).toContain('class="goal"');
+    expect(html).toContain('75');
+  });
+});
