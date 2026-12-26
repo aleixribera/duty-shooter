@@ -1,4 +1,4 @@
-import { INTERMISSION, siteCentre, type BattleRoyaleState, type ChargeSite, type ChargeState, type MatchStatus, type PlayerId, type PlayerOutput, type Score, type Vec3 } from '@duty-shooter/fps-core';
+import { INTERMISSION, siteCentre, teamMode, type BattleRoyaleState, type ChargeSite, type ChargeState, type MatchStatus, type PlayerId, type PlayerOutput, type Score, type Vec3, type Zone } from '@duty-shooter/fps-core';
 import type { MatchGain } from '../profile/model';
 import type { MapBounds } from '../ui/island-map';
 import { chargeRoster } from '../ui/model';
@@ -10,6 +10,7 @@ import { dropMarks } from '../ui/supply-drop';
 import type { ChargeHud, ObjectiveMarker } from './hud';
 import { spreadMarkers } from './markers';
 import type { MatchCardState } from './match-card';
+import type { MinimapObjective, MinimapRadarTracker, MinimapState } from './minimap';
 import type { RoyaleHudState } from './royale-hud';
 
 /**
@@ -149,5 +150,68 @@ export function matchCardState(ctx: MatchCardContext): MatchCardState | null {
     next: match.lobby ? `Back to the lobby in ${Math.ceil(left)} s` : `Next match in ${Math.ceil(left)} s`,
     score: me.score,
     gain: ctx.gain,
+  };
+}
+
+export interface MinimapHudContext {
+  readonly mapId: string;
+  readonly match: MatchStatus | null;
+  readonly self: PlayerOutput | null;
+  readonly others: readonly PlayerOutput[];
+  readonly zones: readonly Zone[];
+  readonly sites: readonly ChargeSite[];
+  readonly radar: MinimapRadarTracker;
+}
+
+/**
+ * Tactical Minimap state for arena modes (TDM, FFA, Outposts, Charge, Gun Game).
+ * Hidden in Battle Royale (which has IslandMap + compass) and Practice Range (`match === null`).
+ */
+export function minimapState(ctx: MinimapHudContext): MinimapState | null {
+  const { match, self } = ctx;
+  if (!match || match.mode === 'battle-royale' || match.phase !== 'playing' || !self || !self.alive) return null;
+  const hasTeams = teamMode(match.mode);
+  const allies = hasTeams
+    ? ctx.others
+        .filter((p) => p.alive && p.kind === 'player' && p.team === self.team && p.id !== self.id)
+        .map((p) => ({ x: p.position[0], z: p.position[2], yaw: p.yaw, team: p.team }))
+    : [];
+  const enemies =
+    ctx.radar.uav > 0 && ctx.radar.jammed <= 0
+      ? ctx.others
+          .filter((p) => p.alive && p.kind === 'player' && p.id !== self.id && (!hasTeams || p.team !== self.team))
+          .map((p) => ({ x: p.position[0], z: p.position[2] }))
+      : [];
+  const objectives: MinimapObjective[] = [];
+  if (match.objective?.kind === 'outposts') {
+    for (const zState of match.objective.zones) {
+      const zone = ctx.zones.find((z) => z.id === zState.id);
+      if (zone) objectives.push({ id: zone.id, x: zone.center[0], z: zone.center[2], kind: 'zone', owner: zState.owner, contested: zState.contested });
+    }
+  } else if (match.objective?.kind === 'charge') {
+    const ch = match.objective;
+    if (ch.planted) {
+      objectives.push({ id: ch.planted.site, x: ch.planted.position[0], z: ch.planted.position[2], kind: 'planted', owner: ch.attackers });
+    } else {
+      for (const site of ctx.sites) {
+        const c = siteCentre(site);
+        objectives.push({ id: site.id, x: c[0], z: c[2], kind: 'site', owner: 0 });
+      }
+    }
+    if (ch.dropped && self.team === ch.attackers) {
+      objectives.push({ id: '◆', x: ch.dropped[0], z: ch.dropped[2], kind: 'charge', owner: ch.attackers });
+    }
+  }
+  return {
+    mapId: ctx.mapId,
+    self: { x: self.position[0], z: self.position[2], yaw: self.yaw, team: self.team },
+    allies,
+    enemies,
+    blips: ctx.radar.blips(),
+    objectives,
+    uav: ctx.radar.uav,
+    uavPhase: ctx.radar.uavPhase,
+    jammed: ctx.radar.jammed,
+    haste: ctx.radar.haste,
   };
 }

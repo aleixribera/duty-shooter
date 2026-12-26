@@ -58,6 +58,7 @@ const PROFILES: Record<SoundEventName, Profile> = {
   // A gun's tail is its own, baked per weapon and per place (gunshot.ts): the shared reverb adds fuller indoor/outdoor acoustic weight and slapback.
   gunshot: { cap: 16, ref: 6, rolloff: 1, send: 0.08, indoorSend: 0.14 },
   dryFire: { ...handling, cap: 3 },
+  lowAmmoClick: { ...handling, cap: 3, level: 0.9 },
   footstep: { cap: 16, ref: 2.5, rolloff: 1.2, send: 0.04, indoorSend: 0.12 },
   jump: body,
   land: body,
@@ -96,6 +97,7 @@ const PROFILES: Record<SoundEventName, Profile> = {
   bulletCrack: { cap: 8, ref: 5, rolloff: 1, send: 0.35, indoorSend: 0.3 },
   // Combat feedback hierarchy: body hit < headshot snap < kill confirm < headshot kill, cutting cleanly over gunfire.
   hitMarker: { ...ui, level: 1.05 },
+  wallbangHit: { ...ui, cap: 3, level: 1.1 },
   killMarker: { ...ui, level: 1.45 },
   headshotMarker: { ...ui, cap: 3, level: 1.35 },
   headshotKill: { ...ui, cap: 3, level: 1.65 },
@@ -107,6 +109,8 @@ const PROFILES: Record<SoundEventName, Profile> = {
   chargePickup: { ...ui, cap: 2, level: 0.9 },
   chargeDrop: { ...ui, cap: 2, level: 0.9 },
   killLeader: { ...ui, cap: 2, level: 0.9 },
+  uavPing: { ...ui, cap: 1, level: 0.72 },
+  streakReady: { ...ui, cap: 2, level: 0.9 },
   // A Medal speaks over the kill confirm it came with; the end screen's two have the floor to themselves.
   medal: { ...ui, cap: 2, level: 0.9 },
   rankUp: { ...ui, cap: 1 },

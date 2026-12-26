@@ -1,7 +1,7 @@
 import type { Vec3 } from '../math';
 import type { KillWeapon, PlayerId, SimEvent, TeamId } from '../simulation';
 import { STATS } from '../stats';
-import { inZone, type ModeEvent, type Score, type Zone } from './game-mode';
+import { inZone, type KillstreakKind, type ModeEvent, type Score, type Zone } from './game-mode';
 
 const S = STATS.score;
 
@@ -17,6 +17,13 @@ export type ScoreReason =
   | 'longShot'
   | 'melee'
   | 'grenade'
+  | 'wallbang'
+  | 'pointBlank'
+  | 'oneShot'
+  | 'buzzkill'
+  | 'avenger'
+  | 'comeback'
+  | 'survivor'
   | 'firstBlood'
   | 'revenge'
   | 'doubleKill'
@@ -34,7 +41,25 @@ export type ScoreReason =
   | 'reboot';
 
 /** The reasons that are a Medal, least first: a scoreboard row carries the best one its seat earned this match. */
-export const MEDALS = ['longShot', 'revenge', 'firstBlood', 'doubleKill', 'streak3', 'tripleKill', 'streak5', 'multiKill', 'streak7', 'streak10'] as const satisfies readonly ScoreReason[];
+export const MEDALS = [
+  'pointBlank',
+  'longShot',
+  'revenge',
+  'comeback',
+  'survivor',
+  'avenger',
+  'buzzkill',
+  'oneShot',
+  'wallbang',
+  'firstBlood',
+  'doubleKill',
+  'streak3',
+  'tripleKill',
+  'streak5',
+  'multiKill',
+  'streak7',
+  'streak10',
+] as const satisfies readonly ScoreReason[];
 export type Medal = (typeof MEDALS)[number];
 
 /** Whether a reason is a Medal. */
@@ -70,6 +95,13 @@ export const SCORE_POINTS: Readonly<Record<ScoreReason, number>> = {
   longShot: S.longShot.value,
   melee: S.melee.value,
   grenade: S.grenade.value,
+  wallbang: S.wallbang.value,
+  pointBlank: S.pointBlank.value,
+  oneShot: S.oneShot.value,
+  buzzkill: S.buzzkill.value,
+  avenger: S.avenger.value,
+  comeback: S.comeback.value,
+  survivor: S.survivor.value,
   firstBlood: S.firstBlood.value,
   revenge: S.revenge.value,
   doubleKill: S.doubleKill.value,
@@ -88,6 +120,11 @@ export const SCORE_POINTS: Readonly<Record<ScoreReason, number>> = {
 };
 
 const STREAKS: Readonly<Record<number, ScoreReason>> = { 3: 'streak3', 5: 'streak5', 7: 'streak7', 10: 'streak10' };
+const STREAK_REWARDS: Readonly<Record<number, { readonly kind: KillstreakKind; readonly duration: number }>> = {
+  3: { kind: 'uav', duration: S.uavDuration.value },
+  5: { kind: 'resupply', duration: S.resupplyHasteDuration.value },
+  7: { kind: 'counterUav', duration: S.counterUavDuration.value },
+};
 
 interface Row {
   score: number;
@@ -95,11 +132,22 @@ interface Row {
   medal: Medal | null;
   /** Kills since they last died. */
   streak: number;
+  /** Consecutive deaths without a kill (for Comeback). */
+  deathStreak: number;
   /** Kills in the multi-kill under way, and when the last one was (simulation time). */
   chain: number;
   lastKillAt: number;
   /** Who last killed them, until they pay it back. */
   nemesis: PlayerId | null;
+  /** Most recent enemy this seat killed, for Avenger (killing a teammate's killer within 4 s). */
+  lastKilled: { readonly victim: PlayerId; readonly team: TeamId; readonly at: number } | null;
+}
+
+interface ShotInfo {
+  readonly distance: number;
+  readonly penetrated: boolean;
+  readonly oneShot: boolean;
+  readonly damage: number;
 }
 
 interface Dealt {
@@ -116,12 +164,20 @@ export interface ScoreTick {
   readonly scoring: boolean;
   /** A seat's team, or undefined for one that isn't in the match (a dummy). */
   team(id: PlayerId): TeamId | undefined;
+  /** A seat's current health (HP), for Survivor (< 20 HP). */
+  health?(id: PlayerId): number | undefined;
+  /** A seat's display name, for killstreak event announcements. */
+  name?(id: PlayerId): string | undefined;
+  /** Whether live killstreak rewards (UAV / Field Resupply / Counter-Sweep) activate in this mode. Defaults to true. */
+  readonly streaks?: boolean;
+  /** Called when a seat activates a live killstreak reward (3/5/7 kills). */
+  onStreak?(id: PlayerId, kind: KillstreakKind, duration: number): void;
   /** Outposts: the zones, and where a seat stands, for the zone-kill bonus. */
   readonly zones?: readonly Zone[];
   position?(id: PlayerId): Vec3 | undefined;
 }
 
-const fresh = (): Row => ({ score: 0, assists: 0, medal: null, streak: 0, chain: 0, lastKillAt: -Infinity, nemesis: null });
+const fresh = (): Row => ({ score: 0, assists: 0, medal: null, streak: 0, deathStreak: 0, chain: 0, lastKillAt: -Infinity, nemesis: null, lastKilled: null });
 
 /**
  * Every seat's Score for the match, people and bots alike, kept by the mode
@@ -140,6 +196,7 @@ export class ScoreKeeper {
   /** The match has had its first kill. */
   #blooded = false;
   #pending = new Map<PlayerId, ScoreLine[]>();
+  #pendingEvents: ModeEvent[] = [];
 
   /** A new match: every row from zero. */
   start(ids: Iterable<PlayerId> = []): void {
@@ -147,6 +204,7 @@ export class ScoreKeeper {
     this.#dealt.clear();
     this.#downed.clear();
     this.#pending.clear();
+    this.#pendingEvents = [];
     this.#blooded = false;
     for (const id of ids) this.#rows.set(id, fresh());
   }
@@ -189,11 +247,24 @@ export class ScoreKeeper {
   /** A tick's simulation events: kills, Downs, Revives, and the damage that makes an Assist. */
   read(events: readonly SimEvent[], tick: ScoreTick): void {
     if (events.length === 0) return;
-    // The bullet behind each kill, for its distance: the simulation tells of the kill before the hit.
-    let shots: Map<string, number> | null = null;
+    // The bullet behind each kill, for distance, wallbang and one-shot checks: the simulation tells of the kill before the hit.
+    let shots: Map<string, ShotInfo> | null = null;
+    const priorDamage = new Map<PlayerId, number>();
+    for (const [victimId, dealt] of this.#dealt) {
+      let sum = 0;
+      for (const d of dealt) sum += d.damage;
+      priorDamage.set(victimId, sum);
+    }
     for (const e of events) {
       if (e.type !== 'hit' || e.shooter === e.victim || !this.#rows.has(e.victim) || !this.#rows.has(e.shooter)) continue;
-      if (e.cause === 'bullet') (shots ??= new Map()).set(`${e.shooter}>${e.victim}`, e.distance);
+      if (e.cause === 'bullet') {
+        (shots ??= new Map()).set(`${e.shooter}>${e.victim}`, {
+          distance: e.distance,
+          penetrated: e.penetrated === true,
+          oneShot: e.oneShot === true || (e.killed && e.damage >= 100 - 1e-6 && (priorDamage.get(e.victim) ?? 0) === 0),
+          damage: e.damage,
+        });
+      }
       if (e.damage <= 0 || this.#downed.has(e.victim)) continue;
       const dealt = this.#dealt.get(e.victim) ?? [];
       this.#dealt.set(e.victim, dealt);
@@ -215,6 +286,7 @@ export class ScoreKeeper {
         } else if (!finished) this.#killed(e.killer, e.victim, 'kill', e, shots, tick);
         else if ((e.cause === 'bullet' || e.cause === 'melee' || e.cause === 'grenade') && this.#enemy(e.killer, e.victim, tick)) this.give(e.killer as PlayerId, 'finish', { victim: e.victim });
         victim.streak = 0;
+        victim.deathStreak += 1;
         this.#dealt.delete(e.victim);
       } else if (e.type === 'revive') {
         this.#downed.delete(e.target);
@@ -224,12 +296,14 @@ export class ScoreKeeper {
     }
   }
 
-  /** The score events since the last call: one a seat, its lines in the order they were earned. */
+  /** The score and killstreak events since the last call: one score event a seat, its lines in the order they were earned. */
   events(): ModeEvent[] {
-    if (this.#pending.size === 0) return [];
+    if (this.#pending.size === 0 && this.#pendingEvents.length === 0) return [];
     const out: ModeEvent[] = [];
     for (const [player, lines] of this.#pending) out.push({ type: 'score', player, lines });
+    out.push(...this.#pendingEvents);
     this.#pending = new Map();
+    this.#pendingEvents = [];
     return out;
   }
 
@@ -245,7 +319,7 @@ export class ScoreKeeper {
     victimId: PlayerId,
     reason: 'kill' | 'down',
     how: { readonly cause: string; readonly zone: string | null; readonly weapon: KillWeapon | null },
-    shots: ReadonlyMap<string, number> | null,
+    shots: ReadonlyMap<string, ShotInfo> | null,
     tick: ScoreTick,
   ): void {
     const victim = this.#rows.get(victimId);
@@ -253,9 +327,13 @@ export class ScoreKeeper {
     if (!this.#enemy(by, victimId, tick)) return;
     const id = by as PlayerId;
     const killer = this.#rows.get(id)!;
-    const distance = how.cause === 'bullet' ? shots?.get(`${id}>${victimId}`) : undefined;
+    const shot = how.cause === 'bullet' ? shots?.get(`${id}>${victimId}`) : undefined;
+    const distance = shot?.distance;
     this.give(id, reason, { victim: victimId, ...(how.weapon ? { weapon: how.weapon } : {}), ...(distance === undefined ? {} : { metres: Math.round(distance) }) });
     if (how.cause === 'bullet' && how.zone === 'head') this.give(id, 'headshot');
+    if (shot?.penetrated) this.give(id, 'wallbang');
+    if (shot?.oneShot) this.give(id, 'oneShot');
+    if (distance !== undefined && distance < S.pointBlankRange.value) this.give(id, 'pointBlank', { metres: Math.round(distance) });
     if (distance !== undefined && distance > (how.weapon === 'sniper' ? S.longShotRangeSniper.value : S.longShotRange.value)) this.give(id, 'longShot', { metres: Math.round(distance) });
     if (how.cause === 'melee') this.give(id, 'melee');
     if (how.cause === 'grenade') this.give(id, 'grenade');
@@ -267,6 +345,16 @@ export class ScoreKeeper {
       killer.nemesis = null;
       this.give(id, 'revenge');
     }
+    if (victim.streak >= S.buzzkillStreak.value) this.give(id, 'buzzkill');
+    const killerTeam = tick.team(id);
+    if (victim.lastKilled !== null && killerTeam !== undefined && victim.lastKilled.team === killerTeam && victim.lastKilled.victim !== id && tick.time - victim.lastKilled.at <= S.avengerWindow.value + 1e-9) {
+      victim.lastKilled = null;
+      this.give(id, 'avenger');
+    }
+    if (killer.deathStreak >= S.comebackDeaths.value) this.give(id, 'comeback');
+    killer.deathStreak = 0;
+    const hp = tick.health?.(id);
+    if (hp !== undefined && hp > 0 && hp < S.survivorHealth.value) this.give(id, 'survivor');
     killer.chain = tick.time - killer.lastKillAt <= S.multiKillWindow.value + 1e-9 ? killer.chain + 1 : 1;
     killer.lastKillAt = tick.time;
     if (killer.chain === 2) this.give(id, 'doubleKill');
@@ -275,11 +363,25 @@ export class ScoreKeeper {
     killer.streak += 1;
     const streak = STREAKS[killer.streak];
     if (streak) this.give(id, streak);
+    const reward = tick.streaks === false ? undefined : STREAK_REWARDS[killer.streak];
+    if (reward && killerTeam !== undefined) {
+      tick.onStreak?.(id, reward.kind, reward.duration);
+      this.#pendingEvents.push({
+        type: 'killstreak',
+        player: id,
+        playerName: tick.name?.(id) ?? id,
+        team: killerTeam,
+        kind: reward.kind,
+        duration: reward.duration,
+      });
+    }
     if (tick.zones && tick.zones.length > 0 && tick.position) {
       const at = [tick.position(id), tick.position(victimId)];
       if (tick.zones.some((zone) => at.some((p) => p !== undefined && inZone(zone, p)))) this.give(id, 'zoneKill');
     }
     victim.nemesis = id;
+    const victimTeam = tick.team(victimId);
+    if (victimTeam !== undefined) killer.lastKilled = { victim: victimId, team: victimTeam, at: tick.time };
     // Everyone else who hurt them enough, lately enough.
     const since = tick.time - S.assistWindow.value - 1e-9;
     const totals = new Map<PlayerId, number>();

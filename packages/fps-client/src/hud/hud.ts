@@ -1,5 +1,6 @@
-import { STATS, heldRow, type ChargeState, type MatchStatus, type ModeId, type PlayerOutput, type RoundReason, type Score, type WeaponId } from '@duty-shooter/fps-core';
+import { STATS, heldRow, type ChargeState, type MatchStatus, type ModeId, type PlayerOutput, type RoundReason, type Score, type WeaponId, type World } from '@duty-shooter/fps-core';
 import { ALLY_TAGS_CSS, AllyTagsView, type AllyTag } from './ally-tags';
+import { MINIMAP_CSS, MinimapView, type MinimapState } from './minimap';
 import { SPECTATOR_PANEL_CSS, SpectatorPanel, type SpectatorPanelState } from './spectator-panel';
 import type { CornerPanel } from './markers';
 import { MATCH_CARD_CSS, MatchCardView, type MatchCardState } from './match-card';
@@ -410,6 +411,8 @@ export interface HudState {
   readonly grenades?: readonly GrenadeWarning[];
   /** Dead with a next life to come: the three kept loadouts to pick the next life's from (PLAN item 9d), or null. */
   readonly kits?: KitPlatesState | null;
+  /** Backlit Tactical Minimap / Radar for arena modes; null in Battle Royale, Practice Range, or while out. */
+  readonly minimap?: MinimapState | null;
   readonly dt: number;
 }
 
@@ -714,6 +717,7 @@ export class Hud {
   /** A notice waiting for the toast's place (`notice`). */
   #notice: { readonly text: string; readonly seconds: number } | null = null;
   readonly #royale: RoyaleHud;
+  readonly #minimap: MinimapView;
   readonly #pings: PingMarks;
   readonly #allies: AllyTagsView;
   /** The ping markers lifted clear of an ally's tag or another marker last frame (see placePings). */
@@ -737,7 +741,7 @@ export class Hud {
     if (!document.getElementById('ds-hud-css')) {
       const style = document.createElement('style');
       style.id = 'ds-hud-css';
-      style.textContent = CSS + ALLY_TAGS_CSS + SPECTATOR_PANEL_CSS + RECAP_CSS + MATCH_CARD_CSS + MATCH_GAIN_CSS + SCORE_FEED_CSS + MATCH_CLOCK_CSS + GRENADE_WARNINGS_CSS + KIT_PLATES_CSS + CAPTIONS_CSS + HUD_SCALE_CSS + HINT_LINE_CSS + HUD_TOUCH_CSS;
+      style.textContent = CSS + ALLY_TAGS_CSS + SPECTATOR_PANEL_CSS + RECAP_CSS + MATCH_CARD_CSS + MATCH_GAIN_CSS + SCORE_FEED_CSS + MATCH_CLOCK_CSS + GRENADE_WARNINGS_CSS + KIT_PLATES_CSS + CAPTIONS_CSS + HUD_SCALE_CSS + HINT_LINE_CSS + HUD_TOUCH_CSS + MINIMAP_CSS;
       document.head.append(style);
     }
     const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, parentEl: HTMLElement, html = '') => {
@@ -819,6 +823,7 @@ export class Hud {
     this.#hint = el('div', 'ds-hintline', this.root);
     this.#hint.hidden = true;
     this.#royale = new RoyaleHud(this.root, null);
+    this.#minimap = new MinimapView(this.root);
     this.#recap = el('div', 'ds-recap ds-plate', this.root);
     this.#card = new MatchCardView(this.root, () => this.#royale.picture(), (id) => void this.equip(id));
     this.#pings = new PingMarks(this.root);
@@ -827,6 +832,11 @@ export class Hud {
   /** The island the Battle Royale map draws (Zero Island), painted ahead of the map's first opening. */
   setIsland(source: IslandMapSource): void {
     this.#royale.island = source;
+  }
+
+  /** Registers the arena map's World so the tactical minimap can bake its static floorplan once. */
+  setMinimapWorld(mapId: string, world: World): void {
+    this.#minimap.setWorld(mapId, world);
   }
 
   /** Read back too: a page that moves to another map's game carries it over (without the getter it read undefined, and hid the HUD). */
@@ -1083,6 +1093,8 @@ export class Hud {
     const hide = !aimer || !aimer.alive || aimer.downed !== null || aimer.reviving !== null || (aw?.ads ?? 0) > 0.35 || sprinting || aw?.action === 'inspect';
     this.#style(this.#cross.root, 'opacity', hide ? '0' : '1');
     this.#allies.update(state.allies ?? []);
+    this.#minimap.update(state.minimap ?? null, dt);
+    if (this.root.classList.contains('has-minimap') !== this.#minimap.shown) this.root.classList.toggle('has-minimap', this.#minimap.shown);
     this.#grenades.update(self ? (state.grenades ?? []) : [], self?.yaw ?? 0);
     this.#spectator.update(state.spectator ?? null);
     // The held scoreboard has the screen.

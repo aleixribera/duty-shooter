@@ -4,6 +4,7 @@ import type { Music, MusicState } from './music/player';
 import type { Speech, SpeechState } from './speech';
 export type SoundEventName =
   | 'gunshot' // a gun firing (params.weapon, the M4A1 when absent). params.local=true for your own gun (non-positional, full detail)
+  | 'lowAmmoClick' // metallic magazine follower click on the final 25% of a magazine (params.intensity 0..1)
   | 'dryFire'
   | 'footstep' // params.material, params.movement, params.wading
   | 'jump'
@@ -41,6 +42,7 @@ export type SoundEventName =
   | 'casing' // shell casing bounce: params.material
   | 'bulletCrack' // supersonic crack of a bullet passing near the listener
   | 'hitMarker'
+  | 'wallbangHit' // crisp cover-penetration hit confirm accent layered on wallbang hits
   | 'killMarker'
   | 'headshotMarker'
   | 'headshotKill' // the kill confirm for a kill through the head (not placed in the world)
@@ -52,6 +54,8 @@ export type SoundEventName =
   | 'chargePickup' // Charge: the charge was picked up by you or a teammate (not placed in the world)
   | 'chargeDrop' // Charge: the charge was dropped by you or a teammate (not placed in the world)
   | 'killLeader' // Battle Royale: you became the Kill Leader (not placed in the world)
+  | 'uavPing' // subtle sonar pulse on team Recon Sweep (UAV) radar scan
+  | 'streakReady' // crisp radio sting when a 3/5/7 killstreak reward activates
   | 'medal' // a Medal earned (not placed in the world)
   | 'rankUp' // a Rank crossed, on the end screen (not placed in the world)
   | 'challengeDone' // a daily Challenge completed, on the end screen (not placed in the world)

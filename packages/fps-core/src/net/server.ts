@@ -1484,6 +1484,7 @@ export class GameServer {
   /** What a mode may do to seats, through the simulation. */
   readonly #act: ModeActions = {
     resupply: (id) => this.simulation.resupply(id),
+    fieldResupply: (id, hasteSeconds) => this.simulation.fieldResupply(id, hasteSeconds),
     respawn: (id, position, yaw, options) => {
       // Back with what it dropped in with, not whatever its person picked while out.
       const loadout = this.#locked?.has(id) ? this.#locked.get(id) : this.#loadoutOf(id).loadout;

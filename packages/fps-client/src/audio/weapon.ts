@@ -666,3 +666,50 @@ export const meleeHitVoice = (): Voice & VoiceExtras =>
     },
     { local: 0.5, remote: 0.6, variants: 4 },
   );
+
+/**
+ * Low-ammo metallic follower click intensity (0..1) for the final 25% of a magazine.
+ * Returns 0 above the 25% threshold, ramping smoothly up to 1.0 on the final round.
+ */
+export function lowAmmoIntensity(ammoAfterShot: number, magSize: number): number {
+  if (magSize <= 1 || ammoAfterShot < 0) return 0;
+  const threshold = Math.max(1, Math.floor(magSize * 0.25));
+  if (ammoAfterShot > threshold) return 0;
+  const progress = 1 - ammoAfterShot / threshold;
+  return 0.35 + 0.65 * Math.min(1, Math.max(0, progress));
+}
+
+/**
+ * Subtle metallic magazine follower / spring click layered over local shots in the final 25%
+ * of a magazine: pitch and crispness ramp up toward the last round so players hear empty coming
+ * without looking off the crosshair.
+ */
+export const lowAmmoClickVoice = (): Voice & VoiceExtras => {
+  const tiers: Readonly<Record<string, { readonly freq: number; readonly level: number; readonly ring: number }>> = {
+    low: { freq: 3100, level: 0.62, ring: 0.012 },
+    mid: { freq: 3750, level: 0.82, ring: 0.016 },
+    last: { freq: 4450, level: 1, ring: 0.024 },
+  };
+  return synthVoice({
+    id: 'lowAmmoClick',
+    variants: 3,
+    keys: ['low', 'mid', 'last'],
+    key: (p) => {
+      const k = p.intensity ?? 0.5;
+      return k >= 0.82 ? 'last' : k >= 0.55 ? 'mid' : 'low';
+    },
+    render(key, rng, sr) {
+      const t = tiers[key] ?? tiers['mid']!;
+      const dst = buffer(sr, 0.065);
+      // Crisp metallic follower tick + subtle spring overtone.
+      clink(dst, sr, rng, 0, rng.range(t.freq * 0.96, t.freq * 1.04), 0.85, 0.0055);
+      modes(dst, sr, 0.001, [t.freq * 0.65, t.freq * 1.32, t.freq * 2.08], [0.55, 0.35, 0.16], [t.ring, t.ring * 0.65, t.ring * 0.4], 0.6, 0.0002);
+      noiseBurst(dst, sr, rng, { at: 0, attack: 0.0001, tau: 0.0018, gain: 0.42, mode: 'highpass', freq: 3800, length: 0.01 });
+      return [finish(dst, sr, 0.42 * t.level, 220)];
+    },
+    gain: (p) => 0.22 + 0.16 * Math.min(1, Math.max(0, p.intensity ?? 0.5)),
+    rateJitter: 0.015,
+    gainJitterDb: 0.4,
+    duration: 0.065,
+  });
+};

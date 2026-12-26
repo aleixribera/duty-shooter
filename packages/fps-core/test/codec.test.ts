@@ -190,6 +190,17 @@ describe('a real match on the wire', () => {
     m.run(5);
     expect(frames).toHaveLength(1);
     expect(JSON.parse(frames[0] as string)).toEqual({ t: 'reject', reason: 'protocol' });
-    expect(PROTOCOL_VERSION).toBeGreaterThanOrEqual(13);
+    expect(PROTOCOL_VERSION).toBeGreaterThanOrEqual(35);
+  });
+
+  it('round-trips killstreak events, wallbang/oneShot hit flags, and all 7 new medals', () => {
+    const sample = {
+      killstreak: { type: 'killstreak', player: 'p1', playerName: 'Ace', team: 1, kind: 'uav', duration: 15 },
+      hit: { type: 'hit', shooter: 'p1', victim: 'p2', zone: 'head', damage: 120, distance: 4.2, point: [1, 1.5, 2], killed: true, cause: 'bullet', weapon: 'm4a1', pellets: 1, penetrated: true, oneShot: true },
+      medals: ['wallbang', 'pointBlank', 'oneShot', 'buzzkill', 'avenger', 'comeback', 'survivor'],
+      hasteUntil: 42.5,
+    };
+    const packed = packValue(sample);
+    expect(unpackValue(packed)).toEqual(sample);
   });
 });

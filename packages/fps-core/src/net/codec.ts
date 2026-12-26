@@ -61,6 +61,8 @@ export const MORE_WORDS = [
   'attachments', 'optic', 'muzzle', 'magazine', 'grip', 'reflex', 'prism', 'suppressor', 'compensator', 'extended', 'vertical', 'angled',
   // The click a semi-automatic gun keeps for the moment it is ready (protocol 32).
   'pressAt',
+  // Tactical medals, wallbang/one-shot hit flags, and live killstreaks (protocol 35).
+  'wallbang', 'pointBlank', 'oneShot', 'buzzkill', 'avenger', 'comeback', 'survivor', 'penetrated', 'killstreak', 'uav', 'resupply', 'counterUav', 'duration', 'hasteUntil',
 ] as const satisfies readonly string[];
 
 const WORD_INDEX: ReadonlyMap<string, number> = new Map(WORDS.map((word, i) => [word, i]));

@@ -261,6 +261,47 @@ export const matchDefeatVoice = (): Voice & VoiceExtras =>
     36,
   );
 
+/** Wallbang hit-confirm accent: punchy cover-thump + metallic resonance layered on penetrated hits. */
+export const wallbangHitVoice = (): Voice & VoiceExtras =>
+  marker(
+    'wallbangHit',
+    0.095,
+    0.4,
+    (d, sr, rng) => {
+      thump(d, sr, { at: 0, f0: 520, f1: 185, glideTau: 0.012, attack: 0.0004, tau: 0.024, gain: 0.85 });
+      noiseBurst(d, sr, rng, { at: 0.001, attack: 0.0002, tau: 0.005, gain: 0.65, mode: 'bandpass', freq: rng.range(1900, 2350), q: 1.4, length: 0.02 });
+      const f = rng.range(2120, 2240);
+      modes(d, sr, 0.002, [f, f * 1.68], [0.65, 0.35], [0.028, 0.014], 0.6, 0.0004);
+    },
+    90,
+  );
+
+/** Subtle UAV sonar sweep pulse: clean, restrained harmonic ping on each radar pass. */
+export const uavPingVoice = (): Voice & VoiceExtras =>
+  marker(
+    'uavPing',
+    0.28,
+    0.24,
+    (d, sr) => {
+      modes(d, sr, 0, [1480, 2960], [1, 0.22], [0.085, 0.032], 0.78, 0.008);
+    },
+    180,
+  );
+
+/** Killstreak activated radio sting: brief band-limited squelch + crisp two-tone tactical confirmation. */
+export const streakReadyVoice = (): Voice & VoiceExtras =>
+  marker(
+    'streakReady',
+    0.42,
+    0.36,
+    (d, sr, rng) => {
+      noiseBurst(d, sr, rng, { at: 0, attack: 0.002, tau: 0.012, gain: 0.32, mode: 'bandpass', freq: 1900, q: 2.2, length: 0.032 });
+      modes(d, sr, 0.024, [987.8, 1975.5], [1, 0.28], [0.07, 0.03], 0.72, 0.001);
+      modes(d, sr, 0.1, [1480, 2960, 4440], [1, 0.34, 0.12], [0.16, 0.08, 0.04], 0.82, 0.001);
+    },
+    120,
+  );
+
 /**
  * Picks the non-positional UI audio cue for mode progression and objective events,
  * or null when the event should stay silent for the local player.

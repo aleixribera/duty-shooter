@@ -207,6 +207,12 @@ export class TeamRoster {
       time: ctx.time,
       scoring,
       team: (id) => this.#entries.get(id)?.team,
+      health: (id) => ctx.players.find((p) => p.id === id)?.health,
+      name: (id) => this.#entries.get(id)?.name,
+      streaks: true,
+      onStreak: (id, kind, duration) => {
+        if (kind === 'resupply') ctx.act?.fieldResupply?.(id, duration);
+      },
       ...(zones ? { zones, position: (id: PlayerId) => ctx.players.find((p) => p.id === id)?.position } : {}),
     });
     const feed: ModeEvent[] = [];

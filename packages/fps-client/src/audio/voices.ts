@@ -12,7 +12,7 @@ import { trapBirdsVoice, trapGravelVoice, trapMetalVoice } from './traps';
 import { trainClackVoice, trainHornVoice, trainRumbleVoice } from './train';
 import type { SoundEventName, SoundParams, Voice, VoiceExtras } from './types';
 import { deathVoice, painVoice, tacticalCalloutVoice } from './soldier-voice';
-import { challengeDoneVoice, chargeDropVoice, chargePickupVoice, damageTakenVoice, gunLevelDownVoice, gunLevelFinalVoice, gunLevelUpVoice, headshotKillVoice, headshotMarkerVoice, hitMarkerVoice, killLeaderVoice, killMarkerVoice, matchDefeatVoice, matchVictoryVoice, medalVoice, multiKillVoice, pingEnemyVoice, pingVoice, rankUpVoice, zoneCapturedVoice } from './ui';
+import { challengeDoneVoice, chargeDropVoice, chargePickupVoice, damageTakenVoice, gunLevelDownVoice, gunLevelFinalVoice, gunLevelUpVoice, headshotKillVoice, headshotMarkerVoice, hitMarkerVoice, killLeaderVoice, killMarkerVoice, matchDefeatVoice, matchVictoryVoice, medalVoice, multiKillVoice, pingEnemyVoice, pingVoice, rankUpVoice, streakReadyVoice, uavPingVoice, wallbangHitVoice, zoneCapturedVoice } from './ui';
 import {
   adsInVoice,
   adsOutVoice,
@@ -20,6 +20,7 @@ import {
   chargingHandleVoice,
   dryFireVoice,
   inspectRattleVoice,
+  lowAmmoClickVoice,
   magInVoice,
   magOutVoice,
   meleeHitVoice,
@@ -31,6 +32,7 @@ import {
 export function createDefaultVoices(): Record<SoundEventName, Voice & VoiceExtras> {
   return {
     gunshot: gunshotVoice(),
+    lowAmmoClick: lowAmmoClickVoice(),
     dryFire: dryFireVoice(),
     footstep: footstepVoice(),
     jump: jumpVoice(),
@@ -68,6 +70,7 @@ export function createDefaultVoices(): Record<SoundEventName, Voice & VoiceExtra
     casing: casingVoice(),
     bulletCrack: bulletCrackVoice(),
     hitMarker: hitMarkerVoice(),
+    wallbangHit: wallbangHitVoice(),
     killMarker: killMarkerVoice(),
     headshotMarker: headshotMarkerVoice(),
     headshotKill: headshotKillVoice(),
@@ -79,6 +82,8 @@ export function createDefaultVoices(): Record<SoundEventName, Voice & VoiceExtra
     chargePickup: chargePickupVoice(),
     chargeDrop: chargeDropVoice(),
     killLeader: killLeaderVoice(),
+    uavPing: uavPingVoice(),
+    streakReady: streakReadyVoice(),
     medal: medalVoice(),
     rankUp: rankUpVoice(),
     challengeDone: challengeDoneVoice(),

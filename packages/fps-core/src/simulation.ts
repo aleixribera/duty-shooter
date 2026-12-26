@@ -188,6 +188,10 @@ export type SimEvent =
       readonly weapon: KillWeapon;
       /** Pellets of one shotgun blast that hit, merged into this one hit; 1 for a bullet or melee. */
       readonly pellets: number;
+      /** True when the bullet penetrated at least one solid before hitting the victim. */
+      readonly penetrated?: boolean;
+      /** True when a single bullet took the victim from full health (100) to 0. */
+      readonly oneShot?: boolean;
     }
   | {
       readonly type: 'impact';
@@ -323,6 +327,8 @@ export interface PlayerState {
   downed: { since: number; by: PlayerId | null; revive: { by: PlayerId; since: number } | null } | null;
   /** The Downed squadmate this seat is Reviving, and since when. */
   reviving: { target: PlayerId; since: number } | null;
+  /** Simulation time (s) until which 5-kill Field Resupply tactical haste is active; absent when inactive. */
+  hasteUntil?: number;
 }
 
 interface HistoryPose extends HitPose {
@@ -369,9 +375,14 @@ function held(w: WeaponState): HeldWeapon {
   return { id: w.id, ammo: w.ammo, ...(w.reserve === undefined ? {} : { reserve: w.reserve }), ...(w.attachments ? { attachments: w.attachments } : {}) };
 }
 
-/** How much faster a player's hands are (reloads, draws, putting a gun away): 1, or more with Fast Hands. */
-function handSpeed(p: PlayerState): number {
-  return hasPerk(p.loadout, 'fastHands') ? STATS.perks.fastHands.value : 1;
+/** Whether Field Resupply tactical haste is currently active on `p`. */
+function hasteFactor(p: PlayerState, time: number): number {
+  return p.hasteUntil !== undefined && time < p.hasteUntil - 1e-9 ? STATS.score.resupplyHasteSpeed.value : 1;
+}
+
+/** How much faster a player's hands are (reloads, draws, putting a gun away): 1, or more with Fast Hands / Field Resupply haste. */
+function handSpeed(p: PlayerState, time: number): number {
+  return (hasPerk(p.loadout, 'fastHands') ? STATS.perks.fastHands.value : 1) * hasteFactor(p, time);
 }
 
 /** The button a thrown thing in hand is held on: the frag's, or the tactical's. */
@@ -541,6 +552,7 @@ export class Simulation {
     p.lastDamage = options.health === undefined ? -1e9 : this.time;
     p.diedAt = null;
     p.landing = null;
+    delete p.hasteUntil;
     p.life += 1;
     this.#output = null;
   }
@@ -565,6 +577,19 @@ export class Simulation {
     if (p.loadout.grenade) p.grenades = Math.max(p.grenades, this.#frags());
     if (p.loadout.tactical) p.tacticals = Math.max(p.tacticals, this.#tacticals());
     p.health = H.max.value;
+    this.#output = null;
+  }
+
+  /**
+   * 5-kill Field Resupply: refills frags and tacticals to the match allowance
+   * and grants tactical haste (faster reload & sprint-to-fire recovery) for `hasteSeconds`.
+   */
+  fieldResupply(id: PlayerId, hasteSeconds = STATS.score.resupplyHasteDuration.value): void {
+    const p = this.#players.get(id);
+    if (!p || p.diedAt !== null || p.downed) return;
+    if (p.loadout.grenade) p.grenades = Math.max(p.grenades, this.#frags());
+    if (p.loadout.tactical) p.tacticals = Math.max(p.tacticals, this.#tacticals());
+    p.hasteUntil = Math.max(p.hasteUntil ?? 0, this.time + hasteSeconds);
     this.#output = null;
   }
 
@@ -735,7 +760,8 @@ export class Simulation {
         // A weapon in the hand of a Downed seat stops where it is, as a dead one's does.
         alive: player.health > 0 && !player.downed,
         seed: hashString(player.id) + player.slot,
-        hands: handSpeed(player),
+        hands: handSpeed(player, this.time),
+        sprintRecovery: hasteFactor(player, this.time),
       },
       TICK_SECONDS,
       events,
@@ -818,7 +844,7 @@ export class Simulation {
       // A frag cooked to the end of its fuse goes off in the hand; a tactical's fuse isn't lit until it's thrown.
       if (g.kind === undefined && held >= STATS.grenade.fuse.value - 1e-9) this.#release(player, 'drop');
       else if ((cmd.buttons & throwButton(g.kind)) === 0) this.#release(player, 'throw');
-    } else if (held >= STATS.grenade.throwTime.value / handSpeed(player) - 1e-9) {
+    } else if (held >= STATS.grenade.throwTime.value / handSpeed(player, this.time) - 1e-9) {
       player.grenade = null;
       raiseAfterGrenade(weapon);
     }
@@ -1081,7 +1107,7 @@ export class Simulation {
   #stepProjectiles(): void {
     const maxRange = STATS.weapon.projectileMaxRange.value;
     const next: Projectile[] = [];
-    const blasts = new Map<string, { p: Projectile; victim: PlayerState; zone: HitZone; best: number; damage: number; distance: number; point: Vec3; pellets: number }>();
+    const blasts = new Map<string, { p: Projectile; victim: PlayerState; zone: HitZone; best: number; damage: number; distance: number; point: Vec3; pellets: number; penetrated: boolean }>();
     for (const p of this.#projectiles) {
       const seconds = p.pending;
       p.pending = TICK_SECONDS;
@@ -1108,17 +1134,35 @@ export class Simulation {
           // A pellet: summed with the blast's other pellets on this player, dealt once the tick's projectiles have moved.
           const key = `${p.group}:${body.victim.id}`;
           const merged = blasts.get(key);
-          if (!merged) blasts.set(key, { p, victim: body.victim, zone: body.zone, best: damage, damage, distance: dist, point, pellets: 1 });
+          if (!merged) blasts.set(key, { p, victim: body.victim, zone: body.zone, best: damage, damage, distance: dist, point, pellets: 1, penetrated: Boolean(p.penetrated) });
           else {
             merged.damage += damage;
             merged.pellets += 1;
+            if (p.penetrated) merged.penetrated = true;
             if (damage > merged.best) Object.assign(merged, { zone: body.zone, best: damage, point });
           }
           continue;
         }
+        const beforeHp = body.victim.health;
+        const wasDowned = body.victim.downed !== null;
         const landed = this.#landed(body.victim, damage);
         const killed = this.#damage(body.victim, damage, p.shooter, 'bullet', body.zone, p.weapon);
-        this.#events.push({ type: 'hit', shooter: p.shooter, victim: body.victim.id, zone: body.zone, damage: landed, distance: dist, point, killed, cause: 'bullet', weapon: p.weapon, pellets: 1 });
+        const oneShot = !wasDowned && beforeHp >= H.max.value - 1e-6 && (killed || body.victim.downed !== null);
+        this.#events.push({
+          type: 'hit',
+          shooter: p.shooter,
+          victim: body.victim.id,
+          zone: body.zone,
+          damage: landed,
+          distance: dist,
+          point,
+          killed,
+          cause: 'bullet',
+          weapon: p.weapon,
+          pellets: 1,
+          ...(p.penetrated ? { penetrated: true } : {}),
+          ...(oneShot ? { oneShot: true } : {}),
+        });
         this.#flinch(body.victim);
         continue;
       }
@@ -1129,9 +1173,26 @@ export class Simulation {
     }
     this.#projectiles = next;
     for (const b of blasts.values()) {
+      const beforeHp = b.victim.health;
+      const wasDowned = b.victim.downed !== null;
       const landed = this.#landed(b.victim, b.damage);
       const killed = this.#damage(b.victim, b.damage, b.p.shooter, 'bullet', b.zone, b.p.weapon);
-      this.#events.push({ type: 'hit', shooter: b.p.shooter, victim: b.victim.id, zone: b.zone, damage: landed, distance: b.distance, point: b.point, killed, cause: 'bullet', weapon: b.p.weapon, pellets: b.pellets });
+      const oneShot = !wasDowned && beforeHp >= H.max.value - 1e-6 && (killed || b.victim.downed !== null);
+      this.#events.push({
+        type: 'hit',
+        shooter: b.p.shooter,
+        victim: b.victim.id,
+        zone: b.zone,
+        damage: landed,
+        distance: b.distance,
+        point: b.point,
+        killed,
+        cause: 'bullet',
+        weapon: b.p.weapon,
+        pellets: b.pellets,
+        ...(b.penetrated ? { penetrated: true } : {}),
+        ...(oneShot ? { oneShot: true } : {}),
+      });
       this.#flinch(b.victim);
     }
   }
@@ -1172,6 +1233,7 @@ export class Simulation {
       if (cost > p.budget + 1e-9) return enter;
       p.budget -= cost;
       p.damageScale *= row.damage.value;
+      p.penetrated = true;
       const out = lerpVec(from, to, exit);
       this.#events.push({ type: 'impact', shooter: p.shooter, point: out, normal: solidNormal(solid, out), material: solid.material, side: 'exit' });
     }

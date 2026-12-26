@@ -47,6 +47,7 @@ import type { SoundEventName, SoundParams, SoundSystem, TacticalCalloutKind } fr
 import { CalloutLimiter } from './audio/soldier-voice';
 import { tinnitusStrength } from './audio/danger';
 import { modeEventSound } from './audio/ui';
+import { lowAmmoIntensity } from './audio/weapon';
 import { speechVolume } from './audio/mix';
 import { matchScene } from './audio/music/scene';
 import { SIREN_OVERLAP } from './audio/countdown';
@@ -96,7 +97,8 @@ import type { MatchCardState } from './hud/match-card';
 import { GAIN_RANK_UP_AT } from './hud/match-gain';
 import { RosterNotices } from './hud/roster-notices';
 import { scoreFeedEntry } from './hud/score-feed';
-import { chargeHudState, matchCardState, royaleHudState } from './hud/hud-state';
+import { chargeHudState, matchCardState, minimapState, royaleHudState } from './hud/hud-state';
+import { MinimapRadarTracker } from './hud/minimap';
 import { WORDY, eventWords, killedWith, type EventWords } from './hud/event-words';
 import { MatchKeeper, masteryOf, openLoadout, type ProfileStore } from './profile';
 import type { KitPlatesState } from './hud/loadout-plates';
@@ -374,6 +376,13 @@ export class Game {
   #endStung = false;
   /** Current life's kill streak for Backlit climax banner milestones (5, 10). */
   #streakCount = 0;
+  /** Tactical minimap radar state: unsuppressed gunfire blips, UAV sweep, Counter-Sweep jamming, and Field Resupply haste. */
+  readonly #radar = new MinimapRadarTracker();
+
+  /** Exposes the tactical radar tracker for live HUD verification and inspection. */
+  get radar(): MinimapRadarTracker {
+    return this.#radar;
+  }
   /** The match clock a frame ago, for the calls it passes. */
   #clockWas: number | null = null;
   /** A Battle Royale's Preparation: its sound, and the camera's shot this frame (null outside one). */
@@ -502,6 +511,7 @@ export class Game {
     this.#nuke = this.#nukeAt ? new Nuke(this.#worldView.scene, this.#nukeAt.groundZero) : null;
     this.input = new InputController(options.canvas, options.settings);
     this.hud = new Hud(document.body);
+    this.hud.setMinimapWorld('current', options.world);
     this.#course = options.course ? { gates: options.course, run: new CourseRun(options.course), clock: new CourseClockView(this.hud.root) } : null;
     if (options.content.places && options.content.terrain) this.hud.setIsland({ terrain: options.content.terrain, colors: options.content.terrainColors ?? [0x808080], places: options.content.places });
     this.hud.visible = false;
@@ -1294,6 +1304,7 @@ export class Game {
     };
     // The HUD's own buttons (Play again, Random next match, Equip) show the pad's glyphs while the pad is in use.
     this.hud.root.classList.toggle('pad', this.input.padMode);
+    if (this.#radar.step(dt)) this.#play('uavPing');
     this.hud.update({
       self: this.#inShot ? null : this.#cur,
       allies: this.#allyTags(eye),
@@ -1349,6 +1360,15 @@ export class Game {
       grenades: grenadeWarnings(this.#cur, driver.grenades(), driver.serverTime, match !== null && match !== undefined && (teamMode(match.mode) || match.mode === 'battle-royale')),
       action,
       kits: this.#kitPlates(),
+      minimap: minimapState({
+        mapId: match?.map ?? 'arena',
+        match: match ?? null,
+        self: this.#inShot ? null : this.#cur,
+        others: this.#others,
+        zones: this.#zones,
+        sites: this.#sites,
+        radar: this.#radar,
+      }),
       dt,
     });
   }
@@ -2443,12 +2463,18 @@ export class Game {
           this.#effects.shot(muzzle, e.direction, e.weapon, e.muzzle, e.origin);
           this.#tracer(e, muzzle);
         } else if (own) {
-          this.#play('gunshot', { local: true, weapon: e.weapon, ...device, when: this.#when(tickStart, e.fraction) });
+          const shotWhen = this.#when(tickStart, e.fraction);
+          this.#play('gunshot', { local: true, weapon: e.weapon, ...device, when: shotWhen });
+          const self = this.#cur;
+          if (self) {
+            const magSize = heldRow(self).handling.magazineSize.value;
+            const lowClick = lowAmmoIntensity(self.weapon.ammo, magSize);
+            if (lowClick > 0) this.#play('lowAmmoClick', { local: true, intensity: lowClick, when: shotWhen + 0.004 });
+          }
           this.#viewmodel.fire(e.muzzle);
           this.#effects.flash(this.#viewFlash, e.weapon, e.muzzle);
           const kick = CAMERA_KICK[e.weapon];
           // Scale visual camera shake inversely with sqrt(zoom) while aimed so magnified scopes don't amplify shake across the lens.
-          const self = this.#cur;
           const zoom = self && self.weapon.ads > 0.5 ? heldRow(self).handling.zoom.value : 1;
           const zScale = 1 / Math.sqrt(Math.max(1, zoom));
           this.#camera.kick(0.35 * kick * zScale, (Math.random() - 0.5) * 0.25 * kick * zScale, (Math.random() - 0.5) * 0.6 * kick * zScale);
@@ -2470,6 +2496,10 @@ export class Game {
           this.hud.setRangeTally(tally.fired, tally.landed);
         } else {
           this.#play('gunshot', { position: e.origin, weapon: e.weapon, ...device, when: this.#when(tickStart, e.fraction) });
+          const shooter = this.#playerById(e.shooter);
+          const matchMode = driver.match?.mode;
+          const isEnemy = !matchMode || !teamMode(matchMode) || !shooter || !this.#cur || shooter.team !== this.#cur.team;
+          if (isEnemy) this.#radar.recordShot(e.shooter, e.origin[0], e.origin[2], e.muzzle);
           const muzzle3p = this.#players.fire(e.shooter, e.weapon);
           const flashPos: Vec3 = muzzle3p ?? [e.origin[0] + e.direction[0] * 0.9, e.origin[1] + e.direction[1] * 0.9 - 0.12, e.origin[2] + e.direction[2] * 0.9];
           this.#effects.shot(flashPos, e.direction, e.weapon, e.muzzle, e.origin);
@@ -2518,7 +2548,10 @@ export class Game {
           const kind = hitKind(e.killed, head, e.damage);
           this.hud.hitMarker(kind);
           this.#rumble(hitRumble(kind));
-          if (kind !== 'shielded') this.#play(e.killed ? (head ? 'headshotKill' : 'killMarker') : head ? 'headshotMarker' : 'hitMarker');
+          if (kind !== 'shielded') {
+            this.#play(e.killed ? (head ? 'headshotKill' : 'killMarker') : head ? 'headshotMarker' : 'hitMarker');
+            if (e.penetrated) this.#play('wallbangHit');
+          }
           if (e.cause === 'melee') {
             this.#play('meleeHit', { local: true });
             this.#camera.handling('meleeHit');
@@ -2678,6 +2711,33 @@ export class Game {
       case 'capture':
       case 'killLeader':
         break;
+      case 'killstreak': {
+        const myTeam = this.#cur?.team ?? null;
+        const friendly = e.player === selfId || (myTeam !== null && e.team === myTeam);
+        if (e.kind === 'uav') {
+          if (friendly) {
+            this.#radar.activateUav(e.duration);
+            this.#play('streakReady');
+            this.#play('uavPing');
+            this.hud.notice(e.player === selfId ? `Recon Sweep online · ${e.duration} s` : `${e.playerName} called Recon Sweep`, 4);
+          }
+        } else if (e.kind === 'resupply') {
+          if (e.player === selfId) {
+            this.#radar.activateHaste(e.duration);
+            this.#play('streakReady');
+            this.hud.notice(`Field Resupply · Haste ${e.duration} s`, 4);
+          }
+        } else if (e.kind === 'counterUav') {
+          if (friendly) {
+            this.#play('streakReady');
+            this.hud.notice(e.player === selfId ? `Counter-Sweep online · ${e.duration} s` : `${e.playerName} called Counter-Sweep`, 4);
+          } else {
+            this.#radar.activateJam(e.duration);
+            this.hud.notice('Enemy Counter-Sweep · Radar jammed', 4);
+          }
+        }
+        break;
+      }
       case 'score': {
         // Score you earned (the server tells only you): the stack beside the crosshair, and the match's tally for the Profile.
         if (e.player !== selfId) break;
@@ -2703,6 +2763,7 @@ export class Game {
         this.#spectateNotice = null;
         this.#allySight.clear();
         this.#pingBoard.clear();
+        this.#radar.clear();
         this.#worldView.restoreProps();
         break;
     }

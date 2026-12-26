@@ -26,6 +26,7 @@ export type {
   ChargeSite,
   ChargeState,
   GameMode,
+  KillstreakKind,
   MatchEntrant,
   MatchResult,
   ModeActions,

@@ -26,6 +26,8 @@ export interface Projectile {
   readonly reach?: number;
   /** Solids already passed through (or props already hit), never met again. */
   readonly passed: number[];
+  /** True once this projectile has penetrated at least one non-prop solid. */
+  penetrated?: boolean;
 }
 
 export interface WorldHit {

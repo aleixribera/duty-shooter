@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { STATS, anglesOf, buildNavGraph, createWorld, zoneCentre, type ModeContext, type ModeEvent, type PlayerOutput, type ScoreLine, type SimEvent, type SpawnPoint, type Vec3, type Zone } from '@duty-shooter/fps-core';
+import { STATS, Simulation, anglesOf, buildNavGraph, createWorld, zoneCentre, type ModeContext, type ModeEvent, type PlayerOutput, type ScoreLine, type SimEvent, type SpawnPoint, type Vec3, type Zone } from '@duty-shooter/fps-core';
 import { BattleRoyale, FreeForAll, GUN_GAME_KILLS_PER_GUN, GunGame, Outposts, SCORE_POINTS, ScoreKeeper, TeamDeathmatch } from '@duty-shooter/fps-core/modes';
 import { createNetworkedMatch, usercmd, type NetworkedClient, type NetworkedMatch } from '@duty-shooter/fps-core/harness';
 import { FLOOR, ticks } from './support/movement';
@@ -46,6 +46,8 @@ describe('the points table', () => {
     expect(Object.fromEntries(Object.entries(S).map(([k, v]) => [k, v.value]))).toEqual({
       kill: 100, headshot: 50, assist: 50, assistDamage: 30, assistWindow: 8, longShot: 25, longShotRange: 40, longShotRangeSniper: 90, revenge: 25, firstBlood: 50,
       multiKillWindow: 3.5, doubleKill: 50, tripleKill: 100, multiKill: 150, streak3: 50, streak5: 100, streak7: 150, streak10: 250, melee: 50, grenade: 25,
+      wallbang: 50, pointBlank: 25, pointBlankRange: 5, oneShot: 50, buzzkill: 50, buzzkillStreak: 3, avenger: 50, avengerWindow: 4, comeback: 50, comebackDeaths: 3, survivor: 50, survivorHealth: 20,
+      uavDuration: 15, resupplyHasteDuration: 10, resupplyHasteSpeed: 1.2, counterUavDuration: 15,
       capture: 150, zoneKill: 25, plant: 200, defuse: 300, finish: 25, revive: 100, reboot: 150,
     });
     // A Down pays what a kill pays.
@@ -310,7 +312,7 @@ describe('score in Outposts', () => {
     expect(told(tick(0, {}, kill('b2', 'o1')), 'b2')).toEqual(['kill 100', 'firstBlood 50']);
     expect(told(tick(10, { b1: [1, 0, 1] }, kill('b1', 'o1')), 'b1')).toEqual(['kill 100', 'zoneKill 25']);
     expect(told(tick(20, { o1: [-2, 0, 0] }, kill('b1', 'o1')), 'b1')).toEqual(['kill 100', 'zoneKill 25']);
-    expect(told(tick(30, { o1: [-2, 0, 0], b2: far }, kill('o1', 'b2')), 'o1')).toEqual(['kill 100', 'zoneKill 25']);
+    expect(told(tick(30, { o1: [-2, 0, 0], b2: far }, kill('o1', 'b2')), 'o1')).toEqual(['kill 100', 'comeback 50', 'zoneKill 25']);
   });
 
   it('pays 150 for a capture to everyone of the team standing in the zone, and to nobody else', () => {
@@ -409,6 +411,92 @@ describe('the score keeper', () => {
     expect(keeper.of('b')).toEqual({ score: 450, assists: 2, medal: 'tripleKill' });
     expect(keeper.of('a')).toEqual({ score: 0, assists: 0 });
     expect(keeper.events()).toEqual([]);
+  });
+
+  it('awards all 7 new tactical medals: wallbang, pointBlank, oneShot, buzzkill, avenger, comeback, survivor', () => {
+    const keeper = new ScoreKeeper();
+    keeper.start(['a', 'a2', 'b', 'b2']);
+    const teams: Record<string, number> = { a: 1, a2: 1, b: 2, b2: 2 };
+    const hp: Record<string, number> = { a: 100, a2: 100, b: 100, b2: 100 };
+    const readAt = (time: number, events: readonly SimEvent[]) => {
+      keeper.read(events, { time, scoring: true, team: (id) => teams[id], health: (id) => hp[id], name: (id) => id });
+      return keeper.events();
+    };
+    const reasons = (events: ModeEvent[], id: string) =>
+      events.filter((e): e is Extract<ModeEvent, { type: 'score' }> => e.type === 'score' && e.player === id).flatMap((e) => e.lines.map((l) => l.reason));
+
+    // 1. Wallbang + Point Blank + One Shot (100->0 single bullet through cover < 5 m).
+    const r1 = reasons(
+      readAt(1, [
+        { type: 'kill', killer: 'a', victim: 'b', cause: 'bullet', zone: 'head', weapon: 'sniper' },
+        { type: 'hit', shooter: 'a', victim: 'b', zone: 'head', damage: 150, distance: 3.5, point: [0, 1.5, 0], killed: true, cause: 'bullet', weapon: 'sniper', pellets: 1, penetrated: true, oneShot: true },
+      ]),
+      'a',
+    );
+    expect(r1).toContain('wallbang');
+    expect(r1).toContain('pointBlank');
+    expect(r1).toContain('oneShot');
+
+    // 2. Build a 3-kill streak for `b` (also gives `a` 3 consecutive deaths for Comeback) and have `b` kill `a2` right before `a` kills `b` (Buzzkill + Avenger + Comeback + Survivor).
+    readAt(10, [kill('b', 'a')]);
+    readAt(20, [kill('b', 'a')]);
+    readAt(30, [kill('b', 'a')]);
+    // `b` kills teammate `a2` at t=40 (now `b` is on a 4-kill streak, `a` has 3 consecutive deaths).
+    readAt(40, [kill('b', 'a2')]);
+    // `a` is under 20 HP and kills `b` at t=42 (within 4 s of `a2`'s death).
+    hp['a'] = 15;
+    const r2 = reasons(readAt(42, [kill('a', 'b'), hit('a', 'b', { damage: 35, distance: 18, killed: true })]), 'a');
+    expect(r2).toContain('buzzkill');
+    expect(r2).toContain('avenger');
+    expect(r2).toContain('comeback');
+    expect(r2).toContain('survivor');
+  });
+
+  it('activates live killstreaks at 3 (UAV 15s), 5 (Field Resupply 10s), and 7 (Counter-Sweep 15s)', () => {
+    const keeper = new ScoreKeeper();
+    keeper.start(['a', 'b']);
+    const teams: Record<string, number> = { a: 1, b: 2 };
+    const triggered: { id: string; kind: string; duration: number }[] = [];
+    const streakEvents: Extract<ModeEvent, { type: 'killstreak' }>[] = [];
+
+    for (let k = 1; k <= 7; k++) {
+      keeper.read([kill('a', 'b')], {
+        time: k * 10,
+        scoring: true,
+        team: (id) => teams[id],
+        name: (id) => `Player-${id}`,
+        streaks: true,
+        onStreak: (id, kind, duration) => triggered.push({ id, kind, duration }),
+      });
+      for (const e of keeper.events()) if (e.type === 'killstreak') streakEvents.push(e);
+    }
+
+    expect(triggered).toEqual([
+      { id: 'a', kind: 'uav', duration: 15 },
+      { id: 'a', kind: 'resupply', duration: 10 },
+      { id: 'a', kind: 'counterUav', duration: 15 },
+    ]);
+    expect(streakEvents.map((e) => [e.kind, e.duration, e.team])).toEqual([
+      ['uav', 15, 1],
+      ['resupply', 10, 1],
+      ['counterUav', 15, 1],
+    ]);
+  });
+
+  it('Field Resupply refills frags and tacticals and grants 10 s tactical haste in Simulation', () => {
+    const sim = new Simulation(WORLD);
+    sim.addPlayer({ id: 'p1', team: 1, position: [0, 0, 0], yaw: 0 });
+    const state = sim.playerState('p1')!;
+    state.grenades = 0;
+    state.tacticals = 0;
+    sim.setPlayerState(state);
+    expect(sim.output().players[0]!.grenades).toBe(0);
+    expect(sim.output().players[0]!.tacticals).toBe(0);
+    sim.fieldResupply('p1', 10);
+    const after = sim.playerState('p1')!;
+    expect(after.grenades).toBeGreaterThanOrEqual(1);
+    expect(after.tacticals).toBeGreaterThanOrEqual(1);
+    expect(after.hasteUntil).toBeCloseTo(sim.time + 10, 5);
   });
 });
 

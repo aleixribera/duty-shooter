@@ -115,7 +115,17 @@ export class FreeForAll implements GameMode {
 
   onEvents(events: readonly SimEvent[], ctx: ModeContext): ModeEvent[] {
     const out: ModeEvent[] = [];
-    this.#score.read(events, { time: ctx.time, scoring: this.#result === null, team: (id) => this.#entries.get(id)?.team });
+    this.#score.read(events, {
+      time: ctx.time,
+      scoring: this.#result === null,
+      team: (id) => this.#entries.get(id)?.team,
+      health: (id) => ctx.players.find((p) => p.id === id)?.health,
+      name: (id) => this.#entries.get(id)?.name,
+      streaks: true,
+      onStreak: (id, kind, duration) => {
+        if (kind === 'resupply') ctx.act?.fieldResupply?.(id, duration);
+      },
+    });
     const headshots = new Set<PlayerId>();
     for (const e of events) if (e.type === 'hit' && e.killed && e.zone === 'head') headshots.add(e.victim);
     for (const e of events) {

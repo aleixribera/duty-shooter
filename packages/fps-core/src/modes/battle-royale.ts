@@ -202,7 +202,14 @@ export class BattleRoyale implements GameMode {
       out.push(e);
       if (scoring && e.type === 'reboot' && e.action === 'done') this.#score.give(e.player, 'reboot');
     }
-    this.#score.read(events, { time: ctx.time, scoring, team: (id) => this.#entries.get(id)?.team });
+    this.#score.read(events, {
+      time: ctx.time,
+      scoring,
+      team: (id) => this.#entries.get(id)?.team,
+      health: (id) => ctx.players.find((p) => p.id === id)?.health,
+      name: (id) => this.#entries.get(id)?.name,
+      streaks: false,
+    });
     const headshots = new Set<PlayerId>();
     for (const e of events) if (e.type === 'hit' && e.killed && e.zone === 'head') headshots.add(e.victim);
     for (const e of events) {

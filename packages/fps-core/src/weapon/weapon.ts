@@ -144,8 +144,10 @@ export interface WeaponContext {
   readonly alive: boolean;
   /** Per-player seed for the spread sequence. */
   readonly seed: number;
-  /** How much faster than usual reloads, draws and putting the gun away run (Fast Hands, ticket 20); 1 when absent. */
+  /** How much faster than usual reloads, draws and putting the gun away run (Fast Hands / Field Resupply haste); 1 when absent. */
   readonly hands?: number;
+  /** Sprint-to-fire recovery speed multiplier (Field Resupply haste); 1 when absent. */
+  readonly sprintRecovery?: number;
 }
 
 export interface WeaponEvents {
@@ -282,7 +284,7 @@ export function updateWeapon(state: WeaponState, cmd: UserCmd, ctx: WeaponContex
 
   const sprinting = ctx.movement === 'sprint';
   if (sprinting) {
-    state.fireReadyAt = Math.max(state.fireReadyAt, t1 + h.sprintToFire.value);
+    state.fireReadyAt = Math.max(state.fireReadyAt, t1 + h.sprintToFire.value / (ctx.sprintRecovery ?? 1));
     // A reload carries on through a sprint (MW2019 cancelled it); an inspect stops.
     if (state.action === 'inspect') finishAction(state);
   }

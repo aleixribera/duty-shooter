@@ -188,9 +188,14 @@ export interface SupplyDropState {
 export interface ModeActions {
   /** Fills a seat's frags and tacticals back to what the match gives, and its health (a Supply Drop's resupply). */
   resupply(id: PlayerId): void;
+  /** 5-kill Field Resupply: refills frags/tacticals and grants tactical haste (faster reload & sprint recovery) for `hasteSeconds`. */
+  fieldResupply?(id: PlayerId, hasteSeconds: number): void;
   /** Brings a seat that is out back at `position` with its loadout (a Reboot). */
   respawn?(id: PlayerId, position: Vec3, yaw: number, options: RespawnOptions): void;
 }
+
+/** Live killstreak rewards earned at 3 / 5 / 7 kills. */
+export type KillstreakKind = 'uav' | 'resupply' | 'counterUav';
 
 /** The mode's own state, sent with every snapshot; null for a mode without any. */
 export type ObjectiveState =
@@ -311,6 +316,8 @@ export type ModeEvent =
   | { readonly type: 'reboot'; readonly action: 'start' | 'stop' | 'done'; readonly player: PlayerId; readonly playerName: string; readonly beacon: number; readonly seats: readonly PlayerId[]; readonly names: readonly string[]; readonly position: Vec3 }
   /** `player` earned Score: each reason and what it paid, in order. Told to that seat's client alone. */
   | { readonly type: 'score'; readonly player: PlayerId; readonly lines: readonly ScoreLine[] }
+  /** A live killstreak reward activated (3-kill UAV, 5-kill Field Resupply, 7-kill Counter-Sweep). */
+  | { readonly type: 'killstreak'; readonly player: PlayerId; readonly playerName: string; readonly team: TeamId; readonly kind: KillstreakKind; readonly duration: number }
   /** A ping, for the pinger's Squad or team only. */
   | PingEvent
   /** A sound trap went off (ticket 72): heard by everyone near, people and bots. */
