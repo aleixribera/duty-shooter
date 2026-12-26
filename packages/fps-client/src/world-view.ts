@@ -11,8 +11,8 @@ import {
   type Texture,
   Color,
   DirectionalLight,
-  DoubleSide,
   ExtrudeGeometry,
+  FrontSide,
   Group,
   Matrix4,
   Mesh,
@@ -65,6 +65,8 @@ export interface WorldLabel {
   readonly position: Vec3;
   readonly yaw: number;
   readonly size: number;
+  /** Maximum world width (m): scales the label down proportionally so it fits inside its signboard. */
+  readonly maxWidth?: number;
 }
 
 export interface WorldContent {
@@ -321,8 +323,14 @@ function labelMesh(label: WorldLabel): Mesh {
   const texture = canvasToDataTexture(canvas);
   texture.colorSpace = SRGBColorSpace;
   texture.anisotropy = 8;
-  const height = label.size;
-  const mesh = new Mesh(new PlaneGeometry((height * canvas.width) / canvas.height, height), new MeshBasicNodeMaterial({ map: texture, side: DoubleSide }));
+  let height = label.size;
+  let width = (height * canvas.width) / canvas.height;
+  if (label.maxWidth !== undefined && width > label.maxWidth) {
+    const scale = label.maxWidth / width;
+    width *= scale;
+    height *= scale;
+  }
+  const mesh = new Mesh(new PlaneGeometry(width, height), new MeshBasicNodeMaterial({ map: texture, side: FrontSide }));
   mesh.position.set(label.position[0], label.position[1], label.position[2]);
   mesh.rotation.y = label.yaw;
   mesh.matrixAutoUpdate = false;

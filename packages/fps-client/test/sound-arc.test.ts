@@ -6,7 +6,21 @@ import { BED_SECONDS, LOOPED, STEMS, renderStem } from '../src/audio/music/score
 import { SIREN_BLAST_SECONDS, SIREN_FALL_SECONDS, SIREN_HOLD_SECONDS, SIREN_OVERLAP, SIREN_RISE_SECONDS, sirenBlast } from '../src/audio/countdown';
 import { createRng } from '../src/audio/dsp';
 import { busOf, distanceGain, softClipCurve } from '../src/audio/system';
-import { headshotKillVoice, hitMarkerVoice, killMarkerVoice, multiKillVoice } from '../src/audio/ui';
+import { GUN_GAME_LADDER_LENGTH } from '@duty-shooter/fps-core';
+import {
+  chargeDropVoice,
+  chargePickupVoice,
+  gunLevelDownVoice,
+  gunLevelFinalVoice,
+  gunLevelUpVoice,
+  headshotKillVoice,
+  hitMarkerVoice,
+  killLeaderVoice,
+  killMarkerVoice,
+  modeEventSound,
+  multiKillVoice,
+  zoneCapturedVoice,
+} from '../src/audio/ui';
 import { boltReleaseVoice, chargingHandleVoice, dryFireVoice, magInVoice, magOutVoice, weaponRaiseVoice } from '../src/audio/weapon';
 import { CountdownSounds, geigerRate, sirenSpot } from '../src/countdown-sounds';
 import { DEFAULT_SETTINGS, mixOf, parseSettings } from '../src/settings';
@@ -35,6 +49,13 @@ describe('the mix', () => {
     expect(busOf('footstep')).toBe('effects');
     expect(busOf('hitMarker')).toBe('ui');
     expect(busOf('multiKill')).toBe('ui');
+    expect(busOf('gunLevelUp')).toBe('ui');
+    expect(busOf('gunLevelFinal')).toBe('ui');
+    expect(busOf('gunLevelDown')).toBe('ui');
+    expect(busOf('zoneCaptured')).toBe('ui');
+    expect(busOf('chargePickup')).toBe('ui');
+    expect(busOf('chargeDrop')).toBe('ui');
+    expect(busOf('killLeader')).toBe('ui');
     expect(busOf('medal')).toBe('ui');
     // In your head rather than in the world, but not the interface's: they follow the effects volume.
     expect(busOf('heartbeat')).toBe('effects');
@@ -604,5 +625,48 @@ describe('hit, kill, and multi-kill UI feedback voices', () => {
       return sum;
     };
     expect(tailEnergy(quadBuf)).toBeGreaterThan(tailEnergy(doubleBuf));
+  });
+
+  it('routes Gun Game level, Outposts capture, Charge pickup/drop, and Battle Royale killLeader events to distinct UI stings', () => {
+    // Gun Game: promote, final gun, melee demote, and silence for other players.
+    expect(modeEventSound({ type: 'level', player: 'p1', level: 2, weapon: 'smg', demoted: false }, 'p1', 0)).toEqual({ event: 'gunLevelUp' });
+    expect(modeEventSound({ type: 'level', player: 'p1', level: GUN_GAME_LADDER_LENGTH - 1, weapon: 'pistol', demoted: false }, 'p1', 0)).toEqual({ event: 'gunLevelFinal' });
+    expect(modeEventSound({ type: 'level', player: 'p1', level: 1, weapon: 'm4a1', demoted: true }, 'p1', 0)).toEqual({ event: 'gunLevelDown' });
+    expect(modeEventSound({ type: 'level', player: 'p2', level: 2, weapon: 'smg', demoted: false }, 'p1', 0)).toBeNull();
+
+    // Outposts: capture confirmation for own team only.
+    expect(modeEventSound({ type: 'capture', zone: 'B', team: 1, previous: 0 }, 'p1', 1)).toEqual({ event: 'zoneCaptured' });
+    expect(modeEventSound({ type: 'capture', zone: 'B', team: 2, previous: 1 }, 'p1', 1)).toBeNull();
+
+    // Charge: pickup/drop for self and softer for attacking teammate; silent for defenders or other actions.
+    expect(modeEventSound({ type: 'charge', action: 'pickup', player: 'p1', team: 1, site: null, position: [0, 0, 0] }, 'p1', 1)).toEqual({ event: 'chargePickup' });
+    expect(modeEventSound({ type: 'charge', action: 'drop', player: 'p1', team: 1, site: null, position: [0, 0, 0] }, 'p1', 1)).toEqual({ event: 'chargeDrop' });
+    expect(modeEventSound({ type: 'charge', action: 'pickup', player: 'p2', team: 1, site: null, position: [0, 0, 0] }, 'p1', 1)).toEqual({ event: 'chargePickup', params: { quieter: 0.65 } });
+    expect(modeEventSound({ type: 'charge', action: 'pickup', player: 'p2', team: 1, site: null, position: [0, 0, 0] }, 'p1', 2)).toBeNull();
+    expect(modeEventSound({ type: 'charge', action: 'plant', player: 'p1', team: 1, site: 'A', position: [0, 0, 0] }, 'p1', 1)).toBeNull();
+
+    // Battle Royale: Kill Leader promotion for self only.
+    expect(modeEventSound({ type: 'killLeader', player: 'p1', name: 'Aleix', team: 1, kills: 5 }, 'p1', 1)).toEqual({ event: 'killLeader' });
+    expect(modeEventSound({ type: 'killLeader', player: 'p2', name: 'Marta', team: 2, kills: 6 }, 'p1', 1)).toBeNull();
+
+    // Every mode sting renders a non-silent, non-clipping buffer.
+    const peakOf = (buf: Float32Array) => {
+      let peak = 0;
+      for (const v of buf) peak = Math.max(peak, Math.abs(v));
+      return peak;
+    };
+    for (const [voice, event] of [
+      [gunLevelUpVoice(), 'gunLevelUp'],
+      [gunLevelFinalVoice(), 'gunLevelFinal'],
+      [gunLevelDownVoice(), 'gunLevelDown'],
+      [zoneCapturedVoice(), 'zoneCaptured'],
+      [chargePickupVoice(), 'chargePickup'],
+      [chargeDropVoice(), 'chargeDrop'],
+      [killLeaderVoice(), 'killLeader'],
+    ] as const) {
+      const peak = peakOf(hear(voice, event, {}, null));
+      expect(peak, event).toBeGreaterThan(0.05);
+      expect(peak, event).toBeLessThanOrEqual(1);
+    }
   });
 });

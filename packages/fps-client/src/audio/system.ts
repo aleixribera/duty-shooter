@@ -99,6 +99,13 @@ const PROFILES: Record<SoundEventName, Profile> = {
   headshotMarker: { ...ui, cap: 3, level: 0.72 },
   headshotKill: { ...ui, cap: 3, level: 0.95 },
   multiKill: { ...ui, cap: 2, level: 0.95 },
+  gunLevelUp: { ...ui, cap: 2, level: 0.95 },
+  gunLevelFinal: { ...ui, cap: 2, level: 1 },
+  gunLevelDown: { ...ui, cap: 2, level: 0.95 },
+  zoneCaptured: { ...ui, cap: 2, level: 0.9 },
+  chargePickup: { ...ui, cap: 2, level: 0.9 },
+  chargeDrop: { ...ui, cap: 2, level: 0.9 },
+  killLeader: { ...ui, cap: 2, level: 0.9 },
   // A Medal speaks over the kill confirm it came with; the end screen's two have the floor to themselves.
   medal: { ...ui, cap: 2, level: 0.9 },
   rankUp: { ...ui, cap: 1 },

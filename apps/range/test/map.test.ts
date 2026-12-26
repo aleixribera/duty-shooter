@@ -212,4 +212,17 @@ describe('map: range', () => {
       expect(out.at(-1)!.position).toEqual(spawn.position);
     }
   });
+
+  it('bounds overhead area signs within their signboards and sits them clear of the board face', () => {
+    const byText = new Map(map.labels.map((l) => [l.text, l]));
+    const firing = byText.get('FIRING RANGE');
+    const slide = byText.get('SLIDE LANE');
+    const course = byText.get('MOVEMENT COURSE');
+    expect(firing?.maxWidth).toBeLessThan(3);
+    expect(slide?.maxWidth).toBeLessThan(3);
+    expect(course?.maxWidth).toBeLessThan(2);
+    expect(firing?.position[2]).toBeLessThan(7.9);
+    expect(slide?.position[2]).toBeLessThan(7.9);
+    expect(course?.position[2]).toBeLessThan(7.9);
+  });
 });

@@ -26,6 +26,8 @@ export interface Label {
   /** Yaw the sign faces (0 = facing +Z, toward a player looking down -Z). */
   readonly yaw: number;
   readonly size: number;
+  /** Maximum world width (m): scales the label down proportionally so it fits inside its signboard. */
+  readonly maxWidth?: number;
 }
 
 /** A test station on the course, for checking it plays as labelled. */
@@ -277,9 +279,9 @@ function buildRange(add: Add, labels: Label[]): void {
   // Floor distance markers every 5 m in the moving lane.
   for (let d = 5; d <= 55; d += 5) {
     add([-35.8, 0, -d - 0.04], [-21, 0.01, -d + 0.04], 'plaster');
-    if (d % 10 === 0) labels.push({ text: `${d}`, position: [-21.4, 0.5, -d], yaw: FACING_NEG_X, size: 0.35 });
+    if (d % 10 === 0) labels.push({ text: `${d}`, position: [-21.4, 0.5, -d], yaw: TOWARD_BENCH, size: 0.35 });
   }
-  labels.push({ text: 'FIRING RANGE', position: [-42, 3.2, 7.9], yaw: Math.PI, size: 0.8 });
+  labels.push({ text: 'FIRING RANGE', position: [-42, 3.2, 7.88], yaw: Math.PI, size: 0.45, maxWidth: 2.7 });
 }
 
 /**
@@ -372,8 +374,8 @@ function buildCourse(add: Add, hidden: Solid[], ramps: Ramp[], labels: Label[]):
     { outcome: 'damage', height: tower1, edge: { position: [2 + HALF + 0.05, tower1, z - 6], yaw: FACING_NEG_X } },
     { outcome: 'lethal', height: tower2, edge: { position: [2 + HALF + 0.05, tower2, z - 14.5], yaw: FACING_NEG_X } },
   ];
-  labels.push({ text: `${tower1} m DROP`, position: [1.95, tower1 - 0.6, z - 6], yaw: FACING_NEG_X, size: 0.45 });
-  labels.push({ text: `${tower2} m LETHAL`, position: [1.95, tower2 - 0.6, z - 14.5], yaw: FACING_NEG_X, size: 0.45 });
+  labels.push({ text: `${tower1} m DROP`, position: [1.95, tower1 - 0.6, z - 6], yaw: TOWARD_BENCH, size: 0.45 });
+  labels.push({ text: `${tower2} m LETHAL`, position: [1.95, tower2 - 0.6, z - 14.5], yaw: TOWARD_BENCH, size: 0.45 });
 
   // The timed run: a start pad at the foot of the stairs (the clock starts as
   // you leave it up them) and the finish on top of the 10 m tower, a straight
@@ -394,10 +396,10 @@ function buildCourse(add: Add, hidden: Solid[], ramps: Ramp[], labels: Label[]):
   add([20, 0, -50], [26, 0.02, 6], 'wood');
   for (let d = 0; d <= 50; d += 5) {
     add([20, 0.02, 2 - d - 0.05], [26, 0.03, 2 - d + 0.05], 'plaster');
-    labels.push({ text: `${d} m`, position: [26.4, 0.6, 2 - d], yaw: FACING_NEG_X, size: 0.3 });
+    labels.push({ text: `${d} m`, position: [26.4, 0.6, 2 - d], yaw: TOWARD_BENCH, size: 0.3 });
   }
-  labels.push({ text: 'SLIDE LANE', position: [23, 2.6, 7.9], yaw: Math.PI, size: 0.6 });
-  labels.push({ text: 'MOVEMENT COURSE', position: [0, 3.2, 7.9], yaw: Math.PI, size: 0.8 });
+  labels.push({ text: 'SLIDE LANE', position: [23, 2.6, 7.88], yaw: Math.PI, size: 0.5, maxWidth: 2.7 });
+  labels.push({ text: 'MOVEMENT COURSE', position: [0, 3.2, 7.88], yaw: Math.PI, size: 0.45, maxWidth: 1.85 });
   // The signs over each area, their faces toward -Z.
   for (const [x0, x1, top] of [
     [-1, 1, 3.8],

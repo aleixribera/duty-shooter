@@ -1040,9 +1040,13 @@ export class Hud {
       // A frag in the hand counts its fuse down; a tactical's isn't lit until it leaves the hand.
       const kind = gunner.grenade?.kind;
       const cooking = gunner.grenade?.phase === 'cook' && kind === undefined;
-      this.#text(this.#nadeCount, cooking ? Math.max(0, STATS.grenade.fuse.value - (gunner.grenade?.time ?? 0)).toFixed(1) : String(gunner.grenades));
-      const nade = `nade frag${cooking ? ' cook' : gunner.grenades === 0 ? ' none' : ''}`;
-      if (this.#nade.className !== nade) this.#nade.className = nade;
+      const hasGrenadeSlot = gunner.loadout?.grenade !== null || gunner.grenades > 0 || cooking;
+      this.#style(this.#nade, 'display', hasGrenadeSlot ? '' : 'none');
+      if (hasGrenadeSlot) {
+        this.#text(this.#nadeCount, cooking ? Math.max(0, STATS.grenade.fuse.value - (gunner.grenade?.time ?? 0)).toFixed(1) : String(gunner.grenades));
+        const nade = `nade frag${cooking ? ' cook' : gunner.grenades === 0 ? ' none' : ''}`;
+        if (this.#nade.className !== nade) this.#nade.className = nade;
+      }
       const tactical = gunner === self ? (state.tactical ?? null) : (gunner.loadout.tactical ?? null);
       if (tactical !== this.#tacKind) {
         this.#tacKind = tactical;

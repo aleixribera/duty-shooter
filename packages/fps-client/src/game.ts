@@ -45,6 +45,7 @@ import { ACESFilmicToneMapping, Vector3, type Mesh, type Object3D, type WebGPURe
 import { ArsenalView } from './arsenal-view';
 import type { SoundEventName, SoundParams, SoundSystem } from './audio';
 import { tinnitusStrength } from './audio/danger';
+import { modeEventSound } from './audio/ui';
 import { speechVolume } from './audio/mix';
 import { matchScene } from './audio/music/scene';
 import { SIREN_OVERLAP } from './audio/countdown';
@@ -2574,6 +2575,10 @@ export class Game {
         }
         break;
       }
+      case 'level':
+      case 'capture':
+      case 'killLeader':
+        break;
       case 'score': {
         // Score you earned (the server tells only you): the stack beside the crosshair, and the match's tally for the Profile.
         if (e.player !== selfId) break;
@@ -2602,6 +2607,8 @@ export class Game {
         this.#worldView.restoreProps();
         break;
     }
+    const modeCue = modeEventSound(e, selfId, this.#cur?.team ?? null);
+    if (modeCue) this.#play(modeCue.event, modeCue.params);
     if (!WORDY.has(e.type)) return;
     this.#tell(
       eventWords(e, {

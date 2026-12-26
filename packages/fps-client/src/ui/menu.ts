@@ -355,6 +355,14 @@ const PAD_KEYS: readonly (readonly [string, string])[] = [
   ['Opt', 'Menu'],
 ];
 
+export const ONLINE_MODE_CHOICES = [
+  ['tdm', 'Two teams, first to 75 kills.'],
+  ['ffa', 'Everyone for themselves, first to 30.'],
+  ['outposts', 'Hold the zones, first to 200 points.'],
+  ['charge', 'Plant or defuse in rounds, first to 4.'],
+  ['gungame', 'Every 3 kills a new gun, first up the ladder.'],
+] as const;
+
 export interface MenuCallbacks {
   /** Practice on the range, offline. */
   practiceRange(): void;
@@ -1192,13 +1200,7 @@ export class Menu {
     if (t.pickMode) {
       left.append(h('span', 'The server is empty: pick the mode', 'ds-field-label'));
       const modes = h('div', '', 'ds-modes');
-      for (const [mode, desc] of [
-        ['tdm', 'Two teams, first to 75 kills.'],
-        ['ffa', 'Everyone for themselves, first to 30.'],
-        ['outposts', 'Hold the zones, first to 200 points.'],
-        ['charge', 'Plant or defuse in rounds, first to 4.'],
-        ['gungame', 'Every kill a new gun, first up the ladder.'],
-      ] as const) {
+      for (const [mode, desc] of ONLINE_MODE_CHOICES) {
         const b = h('button', '', `ds-mode${this.#mode === mode ? ' on' : ''}`) as HTMLButtonElement;
         b.type = 'button';
         b.innerHTML = `<b>${MODE_NAMES[mode]}</b><span>${desc}</span>`;

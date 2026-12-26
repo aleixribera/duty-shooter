@@ -176,6 +176,28 @@ export interface RoyaleCallbacks {
   leave(): void;
 }
 
+/** Renders the footer's primary action button(s) for the Battle Royale screen. */
+export function royaleGoHtml(state: {
+  readonly joined: ReturnType<typeof royaleSession> | null;
+  readonly joining: boolean;
+  readonly local: boolean;
+  readonly checking: boolean;
+  readonly canJoin: boolean;
+}): string {
+  if (state.joined) {
+    return state.joined.go.act
+      ? `<button type="button" class="ds-btn primary big" data-act="${state.joined.go.act}" data-key="go">${escapeHtml(state.joined.go.label)}</button>`
+      : `<button type="button" class="ds-btn primary big" disabled>${escapeHtml(state.joined.go.label)}</button>`;
+  }
+  if (state.joining) return `<button type="button" class="ds-btn primary big" disabled>Joining…</button>`;
+  if (state.local) return `<button type="submit" class="ds-btn primary big" data-key="go">Open lobby</button>`;
+  if (state.checking) return `<button type="button" class="ds-btn primary big" disabled>Checking the server…</button>`;
+  if (!state.canJoin) {
+    return `<button type="button" class="ds-btn" data-act="refresh" data-key="refresh">Check again</button><button type="button" class="ds-btn primary big" data-act="source" data-value="local" data-key="go">Play Local Bots</button>`;
+  }
+  return `<button type="submit" class="ds-btn primary big" data-key="go">Join server</button>`;
+}
+
 const SIZES: readonly (readonly [SquadSize, string])[] = [
   [1, 'Solos'],
   [2, 'Duos'],
@@ -435,16 +457,13 @@ ${server.join && !local ? `<label class="ds-field"><span class="ds-field-label">
 ${v.passphrase && !local && server.join ? `<label class="ds-field"><span class="ds-field-label">Passphrase</span><input name="passphrase" type="password" autocomplete="current-password" value="${escapeHtml(v.passphraseText ?? '')}" data-key="passphrase"></label>` : ''}`;
     }
 
-    let go: string;
-    if (joined) {
-      go = joined.go.act
-        ? `<button type="button" class="ds-btn primary big" data-act="${joined.go.act}" data-key="go">${escapeHtml(joined.go.label)}</button>`
-        : `<button type="button" class="ds-btn primary big" disabled>${escapeHtml(joined.go.label)}</button>`;
-    } else if (v.joining !== null) go = `<button type="button" class="ds-btn primary big" disabled>Joining…</button>`;
-    else if (local) go = `<button type="submit" class="ds-btn primary big" data-key="go">Open lobby</button>`;
-    else if (v.status === undefined) go = `<button type="button" class="ds-btn primary big" disabled>Checking the server…</button>`;
-    else if (!server.join) go = `<button type="button" class="ds-btn primary big" data-act="refresh" data-key="go">Check again</button>`;
-    else go = `<button type="submit" class="ds-btn primary big" data-key="go">Join server</button>`;
+    const go = royaleGoHtml({
+      joined,
+      joining: v.joining !== null,
+      local,
+      checking: v.status === undefined,
+      canJoin: server.join,
+    });
 
     // Picked before joining; once in a lobby, where it plays is fixed until you leave.
     const sourceSeg = (['server', 'local'] as const)

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import type { LobbyState } from '@duty-shooter/fps-core';
+import { GUN_GAME_KILLS_PER_GUN, type LobbyState } from '@duty-shooter/fps-core';
 import { royaleLocal, royaleOpens, royaleServer, royaleSession, royaleSquads, royaleSteps, type RoyaleSessionState } from '../src/ui/royale-lobby';
+import { royaleGoHtml } from '../src/ui/royale-screen';
+import { ONLINE_MODE_CHOICES } from '../src/ui/menu';
 
 const lobby = (over: Partial<LobbyState>): LobbyState => ({
   host: 'p1',
@@ -179,5 +181,21 @@ describe('the Battle Royale screen once joined', () => {
     expect(back.line).not.toBe(royaleSession(session({ phase: 'playing', seated: true })).line);
     expect(back.go).toEqual({ label: 'Watch the match', act: 'enter' });
     expect(back.line).not.toContain('Join');
+  });
+});
+
+describe('the Battle Royale offline fallback CTA and Gun Game mode copy', () => {
+  it('offers a primary Play Local Bots CTA alongside Check again when the server is unreachable', () => {
+    const html = royaleGoHtml({ joined: null, joining: false, local: false, checking: false, canJoin: false });
+    expect(html).toContain('data-act="refresh"');
+    expect(html).toContain('Check again');
+    expect(html).toContain('class="ds-btn primary big" data-act="source" data-value="local" data-key="go">Play Local Bots</button>');
+  });
+
+  it('describes Gun Game in the Play Online picker with the actual kills-per-gun count', () => {
+    const gunGame = ONLINE_MODE_CHOICES.find(([mode]) => mode === 'gungame');
+    expect(gunGame).toBeDefined();
+    expect(gunGame![1]).toContain(String(GUN_GAME_KILLS_PER_GUN));
+    expect(gunGame![1]).not.toContain('Every kill a new gun');
   });
 });

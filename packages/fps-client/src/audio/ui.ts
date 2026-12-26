@@ -1,7 +1,9 @@
-/** Non-positional UI feedback: hit / kill / headshot markers, the kill confirm and its Medal, Rank and Challenge stings, and the damage-taken thump. */
+/** Non-positional UI feedback: hit / kill / headshot markers, the kill confirm and its Medal, Rank, Challenge and mode stings, and the damage-taken thump. */
+import { GUN_GAME_LADDER_LENGTH, type PlayerId, type TeamId } from '@duty-shooter/fps-core';
+import type { PresentedEvent } from '../session';
 import { buffer, finish, lp, modes, noiseBurst, thump, type Rng } from './dsp';
 import { synthVoice } from './synth-voice';
-import type { Voice, VoiceExtras } from './types';
+import type { SoundEventName, SoundParams, Voice, VoiceExtras } from './types';
 
 /** The crisp, dry MW-style hit "tick": a high click with a tiny tonal body, ~30 ms. */
 function tick(dst: Float32Array, sr: number, rng: Rng, heavy: boolean): void {
@@ -144,3 +146,92 @@ export const damageTakenVoice = (): Voice & VoiceExtras =>
     noiseBurst(d, sr, rng, { at: 0, attack: 0.001, tau: 0.01, gain: 0.4, mode: 'bandpass', freq: 500, q: 1 });
     lp(d, sr, 800);
   });
+
+/** Gun Game tier promotion: a crisp ascending two-note chime (A5 -> E6). */
+export const gunLevelUpVoice = (): Voice & VoiceExtras =>
+  marker('gunLevelUp', 0.48, 0.42, (d, sr) => {
+    modes(d, sr, 0, [880, 1760], [1, 0.32], [0.07, 0.03], 0.72, 0.0008);
+    modes(d, sr, 0.075, [1318.5, 2637, 3955.5], [1, 0.35, 0.12], [0.16, 0.08, 0.04], 0.85, 0.0008);
+  });
+
+/** Gun Game final gun reached: a bright three-note fanfare (A5 -> C#6 -> A6) with sparkle. */
+export const gunLevelFinalVoice = (): Voice & VoiceExtras =>
+  marker('gunLevelFinal', 0.75, 0.46, (d, sr, rng) => {
+    modes(d, sr, 0, [880, 1760], [1, 0.3], [0.065, 0.03], 0.7, 0.0008);
+    modes(d, sr, 0.075, [1108.7, 2217.5], [1, 0.32], [0.07, 0.03], 0.75, 0.0008);
+    noiseBurst(d, sr, rng, { at: 0.15, attack: 0.0003, tau: 0.008, gain: 0.35, mode: 'highpass', freq: 6500, length: 0.03 });
+    modes(d, sr, 0.15, [1760, 2637, 3520, 5280], [1, 0.48, 0.24, 0.1], [0.28, 0.18, 0.11, 0.05], 0.88, 0.0008);
+  });
+
+/** Gun Game melee demotion: a low descending thud with a dulled minor drop. */
+export const gunLevelDownVoice = (): Voice & VoiceExtras =>
+  marker('gunLevelDown', 0.48, 0.46, (d, sr, rng) => {
+    thump(d, sr, { at: 0, f0: 210, f1: 88, glideTau: 0.06, attack: 0.001, tau: 0.12, gain: 0.9 });
+    noiseBurst(d, sr, rng, { at: 0, attack: 0.001, tau: 0.02, gain: 0.45, mode: 'lowpass', freq: 600, length: 0.05 });
+    modes(d, sr, 0.01, [330, 495], [1, 0.25], [0.065, 0.03], 0.55, 0.001);
+    modes(d, sr, 0.095, [220, 311.1], [1, 0.3], [0.16, 0.08], 0.65, 0.001);
+  });
+
+/** Outposts zone captured: a clean, grounded confirmation chord (D5 + A5 + D6). */
+export const zoneCapturedVoice = (): Voice & VoiceExtras =>
+  marker('zoneCaptured', 0.6, 0.38, (d, sr) => {
+    modes(d, sr, 0, [587.3, 1174.7], [1, 0.25], [0.09, 0.04], 0.68, 0.0015);
+    modes(d, sr, 0.06, [880, 1760], [1, 0.28], [0.11, 0.05], 0.72, 0.0015);
+    modes(d, sr, 0.12, [1174.7, 1760, 2349.3], [1, 0.5, 0.2], [0.24, 0.16, 0.09], 0.82, 0.0015);
+  });
+
+/** Charge picked up: a tactile mechanical latch click followed by a tight rising cue. */
+export const chargePickupVoice = (): Voice & VoiceExtras =>
+  marker('chargePickup', 0.36, 0.4, (d, sr, rng) => {
+    noiseBurst(d, sr, rng, { at: 0, attack: 0.0002, tau: 0.004, gain: 0.85, mode: 'bandpass', freq: 2400, q: 1.4, length: 0.02 });
+    thump(d, sr, { at: 0, f0: 190, f1: 140, glideTau: 0.012, attack: 0.0005, tau: 0.022, gain: 0.65 });
+    modes(d, sr, 0.03, [740, 1480], [1, 0.28], [0.055, 0.025], 0.68, 0.0008);
+    modes(d, sr, 0.085, [1108.7, 2217.5], [1, 0.25], [0.11, 0.045], 0.78, 0.0008);
+  });
+
+/** Charge dropped: a heavy dull clunk followed by a brief descending tone. */
+export const chargeDropVoice = (): Voice & VoiceExtras =>
+  marker('chargeDrop', 0.38, 0.42, (d, sr, rng) => {
+    noiseBurst(d, sr, rng, { at: 0, attack: 0.0005, tau: 0.012, gain: 0.75, mode: 'bandpass', freq: 900, q: 1.1, length: 0.04 });
+    thump(d, sr, { at: 0, f0: 150, f1: 75, glideTau: 0.03, attack: 0.001, tau: 0.07, gain: 0.88 });
+    modes(d, sr, 0.035, [554.4, 830.6], [1, 0.22], [0.06, 0.03], 0.55, 0.001);
+    modes(d, sr, 0.1, [370, 554.4], [1, 0.22], [0.12, 0.05], 0.62, 0.001);
+  });
+
+/** Battle Royale Kill Leader crown promotion: a subtle regal fifth with warm shimmer. */
+export const killLeaderVoice = (): Voice & VoiceExtras =>
+  marker('killLeader', 0.68, 0.36, (d, sr) => {
+    modes(d, sr, 0, [659.3, 1318.5], [1, 0.3], [0.09, 0.04], 0.68, 0.0015);
+    modes(d, sr, 0.095, [987.8, 1480, 1975.5, 2963.3], [1, 0.45, 0.28, 0.12], [0.28, 0.2, 0.14, 0.07], 0.82, 0.002);
+  });
+
+/**
+ * Picks the non-positional UI audio cue for mode progression and objective events,
+ * or null when the event should stay silent for the local player.
+ */
+export function modeEventSound(
+  e: PresentedEvent,
+  selfId: PlayerId | null,
+  selfTeam: TeamId | null,
+): { readonly event: SoundEventName; readonly params?: SoundParams } | null {
+  switch (e.type) {
+    case 'level':
+      if (e.player !== selfId) return null;
+      if (e.demoted) return { event: 'gunLevelDown' };
+      if (e.level >= GUN_GAME_LADDER_LENGTH - 1) return { event: 'gunLevelFinal' };
+      return { event: 'gunLevelUp' };
+    case 'capture':
+      if (selfTeam === null || e.team !== selfTeam) return null;
+      return { event: 'zoneCaptured' };
+    case 'charge': {
+      if (e.action !== 'pickup' && e.action !== 'drop') return null;
+      if (e.player !== selfId && (selfTeam === null || e.team !== selfTeam)) return null;
+      const event: SoundEventName = e.action === 'pickup' ? 'chargePickup' : 'chargeDrop';
+      return e.player === selfId ? { event } : { event, params: { quieter: 0.65 } };
+    }
+    case 'killLeader':
+      return e.player === selfId ? { event: 'killLeader' } : null;
+    default:
+      return null;
+  }
+}
