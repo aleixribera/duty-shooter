@@ -17,7 +17,7 @@ declare const TextEncoder: new () => { encode(text: string): Uint8Array };
 declare const TextDecoder: new () => { decode(bytes: Uint8Array): string };
 
 /** What rarely changes: on a reliable connection these travel only when they do. */
-export const STICKY_FIELDS = ['scores', 'names', 'pings', 'popped', 'match'] as const;
+export const STICKY_FIELDS = ['scores', 'names', 'pings', 'popped', 'match', 'brokenGlass'] as const;
 export type StickyField = (typeof STICKY_FIELDS)[number];
 
 /**
@@ -63,6 +63,8 @@ export const MORE_WORDS = [
   'pressAt',
   // Tactical medals, wallbang/one-shot hit flags, and live killstreaks (protocol 35).
   'wallbang', 'pointBlank', 'oneShot', 'buzzkill', 'avenger', 'comeback', 'survivor', 'penetrated', 'killstreak', 'uav', 'resupply', 'counterUav', 'duration', 'hasteUntil',
+  // Destructible glass panes (protocol 36).
+  'glassBreak', 'brokenGlass', 'body',
 ] as const satisfies readonly string[];
 
 const WORD_INDEX: ReadonlyMap<string, number> = new Map(WORDS.map((word, i) => [word, i]));

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { STATS, type SmokeCloud } from '@duty-shooter/fps-core';
-import { smokePuffProfile } from '../src/effects';
-import { DAMAGE_ARC_DECAY_S, DAMAGE_ARC_LIFE_S, DAMAGE_ARC_POP_S, blindRecovery, damageArcStyle } from '../src/hud/hud';
+import { DEATH_CAM_DURATION, SLOW_MO_DURATION, SLOW_MO_SCALE, deathCamPose, slowMoTimeScale } from '../src/camera';
+import { BARREL_HEAT_SHOTS, BarrelHeatTracker, smokePuffProfile } from '../src/effects';
+import { DAMAGE_ARC_DECAY_S, DAMAGE_ARC_LIFE_S, DAMAGE_ARC_POP_S, blindRecovery, damageArcStyle, finalKillHtml, killerCardHtml } from '../src/hud/hud';
 import { smokeVeilStrength } from '../src/pipeline';
 import { WeaponMotion } from '../src/viewmodel/motion';
 
@@ -131,5 +132,78 @@ describe('two-stage volumetric smoke plume and inside-smoke veil', () => {
     expect(center).toBeGreaterThan(0.8);
     expect(center).toBeLessThan(1);
     expect(expired).toBe(0);
+  });
+});
+
+describe('killer-focus death cam, final-kill slow-mo, and barrel heat wisps', () => {
+  it('turns the death cam smoothly toward the killer and renders compact Backlit killer card details', () => {
+    expect(DEATH_CAM_DURATION).toBeCloseTo(2.5, 5);
+    const deathEye = [0, 1.65, 0] as const;
+    // Killer stands to our right (+X = 10, Z = 0), so target yaw is -PI/2.
+    const killerPos = [10, 1.4, 0] as const;
+    let yaw = 0;
+    let pitch = 0;
+    let pos = deathEye as readonly [number, number, number];
+    for (let i = 0; i < 60; i++) {
+      const next = deathCamPose(deathEye, yaw, pitch, killerPos, i * (1 / 60), 1 / 60);
+      yaw = next.yaw;
+      pitch = next.pitch;
+      pos = next.position;
+    }
+    expect(yaw).toBeCloseTo(-Math.PI / 2, 1);
+    expect(pos[1]).toBeLessThan(deathEye[1]);
+
+    const html = killerCardHtml({ name: 'Viper', weapon: 'M4A1', distance: 18.4, hp: 42, headshot: true }, 'Respawning in 3');
+    expect(html).toContain('Viper');
+    expect(html).toContain('M4A1');
+    expect(html).toContain('18 m');
+    expect(html).toContain('42 HP left');
+    expect(html).toContain('Headshot');
+    expect(html).toContain('Respawning in 3');
+  });
+
+  it('dilates time to 0.25x during final-kill slow-mo, guarantees hard timeout at 1.8 s, and respects reduced motion', () => {
+    expect(SLOW_MO_DURATION).toBeCloseTo(1.8, 5);
+    expect(SLOW_MO_SCALE).toBeCloseTo(0.25, 5);
+    expect(slowMoTimeScale(0.2)).toBeCloseTo(0.25, 4);
+    expect(slowMoTimeScale(1.0)).toBeCloseTo(0.25, 4);
+    // Smooth ease-out near the end, and hard return to 1.0 at duration.
+    const tail = slowMoTimeScale(1.68);
+    expect(tail).toBeGreaterThan(0.25);
+    expect(tail).toBeLessThan(1);
+    expect(slowMoTimeScale(SLOW_MO_DURATION)).toBe(1);
+    expect(slowMoTimeScale(SLOW_MO_DURATION + 1)).toBe(1);
+    // Reduced motion keeps 1.0x time scale.
+    expect(slowMoTimeScale(0.5, SLOW_MO_DURATION, true)).toBe(1);
+
+    const fk = finalKillHtml({ label: 'FINAL KILL', killer: 'Ace', victim: 'Ghost', weapon: 'Kestrel 9', distance: 24.2, headshot: true });
+    expect(fk).toContain('FINAL KILL');
+    expect(fk).toContain('Ace');
+    expect(fk).toContain('Ghost');
+    expect(fk).toContain('Kestrel 9');
+    expect(fk).toContain('24 m');
+  });
+
+  it('arms barrel heat wisps only after 6+ rapid shots and emits after ceasing fire until cool', () => {
+    expect(BARREL_HEAT_SHOTS).toBe(6);
+    const tracker = new BarrelHeatTracker();
+    // 5 shots: not hot enough yet.
+    for (let i = 0; i < 5; i++) tracker.recordShot(i * 0.1);
+    expect(tracker.heat).toBe(0);
+    expect(tracker.update(0.8, 0.1).active).toBe(false);
+
+    // 6th rapid shot arms barrel heat.
+    tracker.recordShot(0.5);
+    expect(tracker.heat).toBeGreaterThan(0.5);
+    // Still actively firing (gap < pause): does not emit yet.
+    expect(tracker.update(0.55, 0.05).shouldEmit).toBe(false);
+    // After pausing fire, emits wisps and cools back to 0.
+    let emitted = 0;
+    for (let step = 0; step < 40; step++) {
+      const r = tracker.update(0.7 + step * 0.1, 0.1);
+      if (r.shouldEmit) emitted += 1;
+    }
+    expect(emitted).toBeGreaterThan(3);
+    expect(tracker.heat).toBe(0);
   });
 });

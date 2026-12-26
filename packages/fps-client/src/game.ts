@@ -55,10 +55,10 @@ import { clockRan, clockSpeaks, colourDrain, countdownCall, countdownLine, count
 import { LAST_MINUTE } from './hud/match-clock';
 import { grenadeWarnings } from './hud/grenade-warnings';
 import { COUNTDOWN_VOICES, CountdownSounds, sirenSpot } from './countdown-sounds';
-import { FirstPersonCamera, shotPose } from './camera';
-import { Effects } from './effects';
+import { DEATH_CAM_DURATION, FirstPersonCamera, SLOW_MO_DURATION, deathCamPose, shotPose, slowMoTimeScale } from './camera';
+import { BarrelHeatTracker, Effects } from './effects';
 import { Tracers } from './tracers';
-import { Hud, blindRecovery, climaxBannerFor, hitKind, type ChargeHud, type ZoneMarker } from './hud/hud';
+import { Hud, blindRecovery, climaxBannerFor, hitKind, type ChargeHud, type FinalKillState, type ZoneMarker } from './hud/hud';
 import { InputController } from './input';
 import { AUTO_FIRE_IDLE, BODY_RADIUS, aimAt, aimSlowdown, autoFire, autoFireRange, type AimRead, type AutoFireState } from './touch/logic';
 import { hintLine, hintState, stepHints, type HintLine, type HintNames } from './hints';
@@ -378,10 +378,64 @@ export class Game {
   #streakCount = 0;
   /** Tactical minimap radar state: unsuppressed gunfire blips, UAV sweep, Counter-Sweep jamming, and Field Resupply haste. */
   readonly #radar = new MinimapRadarTracker();
+  /** Sustained-burst barrel heat-wisp tracker (emits rising heat-smoke wisps after 6+ rapid shots once firing pauses). */
+  readonly #barrelHeat = new BarrelHeatTracker();
+  /** Last kill recorded in the match, for Final-Kill / Round-Win slow-mo climax. */
+  #lastKill: { readonly killerId: string | null; readonly killerName: string; readonly victimName: string; readonly weapon: string; readonly distance: number; readonly headshot: boolean; readonly at: number } | null = null;
+  /** Last hit distance per victim so death cam and final-kill cards show accurate metres. */
+  readonly #lastHitDist = new Map<PlayerId, number>();
+  /** Active killer-focus death cam (2.5 s) in arena modes. */
+  #deathCam: {
+    readonly killerId: string;
+    readonly killerName: string;
+    readonly killerBot: boolean;
+    readonly weapon: string;
+    readonly distance: number;
+    readonly headshot: boolean;
+    readonly startedAt: number;
+    readonly deathEye: Vec3;
+    yaw: number;
+    pitch: number;
+    killerHp: number;
+    lastKillerPos: Vec3 | null;
+  } | null = null;
+  /** Active Final-Kill / Round-Win slow-mo climax (1.8 s @ 0.25x, wall-clock bounded). */
+  #slowMo: { readonly startedAt: number; readonly duration: number; readonly card: FinalKillState } | null = null;
+  #heatPortToggle = false;
 
   /** Exposes the tactical radar tracker for live HUD verification and inspection. */
   get radar(): MinimapRadarTracker {
     return this.#radar;
+  }
+
+  /** Exposes the world view for inspection and verification. */
+  get worldView(): WorldView {
+    return this.#worldView;
+  }
+
+  /** Exposes the collision world (including breakable glass IDs) for inspection and verification. */
+  get world(): World {
+    return this.#world;
+  }
+
+  /** Exposes the effects pool for inspection and verification. */
+  get effects(): Effects {
+    return this.#effects;
+  }
+
+  /** Exposes barrel heat tracker state for inspection and verification. */
+  get barrelHeat(): BarrelHeatTracker {
+    return this.#barrelHeat;
+  }
+
+  /** Starts a 1.8 s Final-Kill / Round-Win slow-mo climax (wall-clock bounded; respects prefers-reduced-motion). */
+  triggerFinalKillSlowMo(card: FinalKillState, duration: number = SLOW_MO_DURATION): void {
+    this.#slowMo = { startedAt: performance.now() / 1000, duration, card };
+    if (!this.#reducedMotion()) this.#sound.slowMo?.(duration);
+  }
+
+  #reducedMotion(): boolean {
+    return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   }
   /** The match clock a frame ago, for the calls it passes. */
   #clockWas: number | null = null;
@@ -874,13 +928,17 @@ export class Game {
     if (driver && this.#paused && driver.pausesWithGame) this.#loop.reset();
     else if (driver) alpha = this.#loop.frame(now, (start, end) => this.#tick(driver, start, end));
 
+    const realNowS = performance.now() / 1000;
+    if (this.#slowMo && realNowS - this.#slowMo.startedAt >= this.#slowMo.duration) this.#slowMo = null;
+    const slowScale = this.#slowMo ? slowMoTimeScale(realNowS - this.#slowMo.startedAt, this.#slowMo.duration, this.#reducedMotion()) : 1;
+    const visualDt = dt * slowScale;
     const self = this.#cur;
     const look = this.input.angles;
     let eye: Vec3;
     let forward: Vec3;
     if (driver && self && this.#prev && this.#cmd && !this.overviewOnly) {
       const pose = this.#camera.update(
-        { prev: this.#prev, cur: self, alpha, look, cmd: { yaw: this.#cmd.yaw, pitch: this.#cmd.pitch }, correction: driver.correction, dt },
+        { prev: this.#prev, cur: self, alpha, look, cmd: { yaw: this.#cmd.yaw, pitch: this.#cmd.pitch }, correction: driver.correction, dt: visualDt },
         this.#settings,
       );
       eye = pose.position;
@@ -914,9 +972,17 @@ export class Game {
           // Downed or Reviving, the hands are on neither gun nor frag.
           alive: self.alive && !self.downed && self.reviving === null,
         },
-        dt,
+        visualDt,
         verticalFov(this.#settings.fov),
       );
+      if (self.alive && !self.downed && self.reviving === null && self.grenade === null) {
+        const heat = this.#barrelHeat.update(this.#simTime, dt);
+        if (heat.shouldEmit) {
+          this.#heatPortToggle = !this.#heatPortToggle;
+          const anchor = self.weapon.ads < 0.35 && this.#heatPortToggle ? this.#viewmodel.ejectionPort : this.#viewmodel.muzzle;
+          this.#effects.barrelHeatWisp(this.#viewToWorld(anchor), heat.intensity, self.weapon.ads);
+        }
+      }
       this.#worldView.follow(self.position);
       this.#lightViewmodel(eye, dt);
     } else {
@@ -944,10 +1010,30 @@ export class Game {
     this.#effects.keyLight = prep?.light ?? null;
     setHaze(prep?.haze ?? 1);
     for (const c of this.#prepSounds.update(prep ? prepTime : null, performance.now() / 1000)) this.#play(c.event, c.params);
+    if (this.#deathCam && (self?.alive || realNowS - this.#deathCam.startedAt >= DEATH_CAM_DURATION || driver?.match?.phase !== 'playing')) {
+      this.#deathCam = null;
+    }
     const presses = this.input.takeSpectate();
-    const watched = this.overviewOnly || prep ? null : this.#spectated(presses);
+    const deathCam = !this.overviewOnly && !prep && self && !self.alive ? this.#deathCam : null;
+    const watched = this.overviewOnly || prep || deathCam ? null : this.#spectated(presses);
     const eyes = watched !== null && this.#spectateView === 'eyes';
-    if (watched) {
+    if (deathCam) {
+      const killer = this.#playerById(deathCam.killerId);
+      if (killer) {
+        deathCam.killerHp = killer.alive ? killer.health : 0;
+        deathCam.lastKillerPos = [killer.position[0], killer.position[1] + killer.eyeHeight * 0.78, killer.position[2]];
+      }
+      const next = deathCamPose(deathCam.deathEye, deathCam.yaw, deathCam.pitch, deathCam.lastKillerPos, realNowS - deathCam.startedAt, visualDt);
+      deathCam.yaw = next.yaw;
+      deathCam.pitch = next.pitch;
+      const cam = this.#camera.camera;
+      cam.position.set(next.position[0], next.position[1], next.position[2]);
+      cam.rotation.set(next.pitch, next.yaw, 0);
+      eye = next.position;
+      forward = viewDirection(next.yaw, next.pitch);
+      this.#viewmodel.root.visible = false;
+      this.#worldView.follow(next.position);
+    } else if (watched) {
       // Out of the fight: the camera rides behind the watched player, pulled in short of any wall, and eases after them;
       // or it looks through their eyes, with their weapon in hand and their crosshair (ticket 32).
       let target: Vec3;
@@ -995,7 +1081,7 @@ export class Game {
       this.#eyesLook = null;
     }
     const shot = this.#endingShot;
-    const ending = shot ? this.#sinceMatchEnd(driver) : null;
+    const ending = shot && !this.#slowMo ? this.#sinceMatchEnd(driver) : null;
     this.#inShot = ending !== null;
     if (shot && ending !== null) {
       // The map's ending plays as a shot of its own, like a cut scene: everyone watches the nuke or the train, wherever they stood.
@@ -1050,7 +1136,7 @@ export class Game {
       // A soldier the camera stands inside is not drawn, except in a framed shot (the Preparation, a film, a map's ending), which places its camera itself,
       // and the player watched over the shoulder, whom a camera pulled in short of a wall would otherwise lose.
       const clear = !prep && !cinema && !this.#inShot ? { except: watched && !eyes ? watched.id : null } : null;
-      this.#players.update(shown, dt, { teams, self: teams ? (this.#cur?.team ?? null) : null }, eye, zoom, clear);
+      this.#players.update(shown, visualDt, { teams, self: teams ? (this.#cur?.team ?? null) : null }, eye, zoom, clear);
       this.#worldView.zoom(zoom);
       this.#arsenal.grenades(driver.grenades(), alpha);
       const clouds = smokeCloudsOf(driver.grenades());
@@ -1073,8 +1159,8 @@ export class Game {
     this.#zoneRings.update(driver?.match?.phase === 'playing' && objective?.kind === 'outposts' ? objective.zones : null, performance.now() / 1000);
     this.#updateRing(driver, eye);
     this.#updateScore(driver, dt);
-    this.#effects.update(dt, this.#camera.camera);
-    this.#tracers.update(dt, this.#camera.camera);
+    this.#effects.update(visualDt, this.#camera.camera);
+    this.#tracers.update(visualDt, this.#camera.camera);
     // A shot lifts the bloom a little, so the flash itself flares. Lifted further, every bright edge in the frame flared with it:
     // a sunlit handrail over the player's head flashed into a glowing beam on each shot (review 2026-11-12e).
     const blind = this.#blindness();
@@ -1360,6 +1446,17 @@ export class Game {
       grenades: grenadeWarnings(this.#cur, driver.grenades(), driver.serverTime, match !== null && match !== undefined && (teamMode(match.mode) || match.mode === 'battle-royale')),
       action,
       kits: this.#kitPlates(),
+      killerCard: this.#deathCam
+        ? {
+            name: this.#deathCam.killerName,
+            bot: this.#deathCam.killerBot,
+            weapon: this.#deathCam.weapon,
+            distance: this.#deathCam.distance,
+            hp: this.#deathCam.killerHp,
+            headshot: this.#deathCam.headshot,
+          }
+        : null,
+      finalKill: this.#slowMo ? this.#slowMo.card : null,
       minimap: minimapState({
         mapId: match?.map ?? 'arena',
         match: match ?? null,
@@ -2303,6 +2400,8 @@ export class Game {
     // Respawn or first spawn: skip interpolating across the map.
     if (self?.alive && before && !before.alive) {
       this.#respawnedAt = this.#simTime;
+      this.#deathCam = null;
+      this.#barrelHeat.reset();
       this.#pickMissed(self);
       // Back in the fight without the new gun its plate offered: passed on one more death.
       if (this.#freshShown && this.#freshShown === this.#newGun()) passNewGun(this.#freshShown);
@@ -2313,7 +2412,10 @@ export class Game {
     else this.#prev = before;
     this.#cur = self;
     // A gun drawn (a switch, a new loadout, a respawn): the range's readouts were the last gun's, so they start blank.
-    if (self && self.weapon.action === 'draw' && (before?.weapon.action !== 'draw' || before.weapon.id !== self.weapon.id)) this.#rangeReset();
+    if (self && self.weapon.action === 'draw' && (before?.weapon.action !== 'draw' || before.weapon.id !== self.weapon.id)) {
+      this.#rangeReset();
+      this.#barrelHeat.reset();
+    }
     this.#timeCourse(driver, self);
     const firePressed = cmd.firePresses.length > 0 || ((cmd.buttons & Button.Fire) !== 0 && ((this.#cmd?.buttons ?? 0) & Button.Fire) === 0);
     this.#cmd = cmd;
@@ -2329,6 +2431,7 @@ export class Game {
     if (self && before) this.#selfFoley(before, self, firePressed);
     for (const e of result.events) this.#present(e, start);
     if (driver.popped) this.#worldView.hideProps(driver.popped);
+    if (driver.brokenGlass) this.#worldView.syncBrokenGlass(driver.brokenGlass);
     this.#footsteps();
   }
 
@@ -2458,6 +2561,7 @@ export class Game {
           // Through their eyes, their shot is fired from your hands.
           this.#play('gunshot', { local: true, weapon: e.weapon, ...device, when: this.#when(tickStart, e.fraction) });
           this.#viewmodel.fire(e.muzzle);
+          this.#barrelHeat.recordShot(this.#simTime);
           this.#effects.flash(this.#viewFlash, e.weapon, e.muzzle);
           const muzzle = this.#viewToWorld(this.#viewmodel.muzzle);
           this.#effects.shot(muzzle, e.direction, e.weapon, e.muzzle, e.origin);
@@ -2472,6 +2576,7 @@ export class Game {
             if (lowClick > 0) this.#play('lowAmmoClick', { local: true, intensity: lowClick, when: shotWhen + 0.004 });
           }
           this.#viewmodel.fire(e.muzzle);
+          this.#barrelHeat.recordShot(this.#simTime);
           this.#effects.flash(this.#viewFlash, e.weapon, e.muzzle);
           const kick = CAMERA_KICK[e.weapon];
           // Scale visual camera shake inversely with sqrt(zoom) while aimed so magnified scopes don't amplify shake across the lens.
@@ -2529,7 +2634,14 @@ export class Game {
         }
         break;
       }
+      case 'glassBreak': {
+        this.#worldView.breakGlass(e.glass);
+        this.#effects.glassShatter(e.point, e.normal, e.direction);
+        this.#play('glassShatter', { position: e.point });
+        break;
+      }
       case 'hit': {
+        this.#lastHitDist.set(e.victim, e.distance);
         this.#log.hit(e, driver.serverTime, this.#cur?.alive ? this.#cur.position : null);
         if (e.cause === 'bullet') this.#tracers.land(e.shooter, e.point);
         const from = this.#eyeOf(e.shooter) ?? e.point;
@@ -2585,10 +2697,53 @@ export class Game {
       case 'kill':
         this.#log.kill(e, this.#lookup, e.victim === selfId ? (this.#cur?.position ?? null) : null);
         break;
-      case 'killFeed':
+      case 'killFeed': {
+        if (!e.down) {
+          const weaponName = e.weapon ? (e.weapon === 'frag' ? 'Frag Grenade' : STATS.weapons[e.weapon].traits.name) : e.cause === 'melee' ? 'Melee' : 'Eliminated';
+          const killerOut = e.killer ? this.#playerById(e.killer) : null;
+          const victimOut = this.#playerById(e.victim);
+          const dist =
+            this.#lastHitDist.get(e.victim) ??
+            (killerOut && victimOut ? Math.hypot(killerOut.position[0] - victimOut.position[0], killerOut.position[1] - victimOut.position[1], killerOut.position[2] - victimOut.position[2]) : 0);
+          this.#lastKill = {
+            killerId: e.killer,
+            killerName: e.killer === selfId ? 'You' : (e.killerName ?? 'Unknown'),
+            victimName: e.victim === selfId ? 'You' : e.victimName,
+            weapon: weaponName,
+            distance: dist,
+            headshot: e.headshot,
+            at: performance.now() / 1000,
+          };
+        }
         if (e.victim === selfId && !e.down) {
           this.#killer = e.killer === selfId ? null : e.killer;
           this.#streakCount = 0;
+          this.#barrelHeat.reset();
+          const mode = driver.match?.mode;
+          if (e.killer && e.killer !== selfId && mode && mode !== 'battle-royale') {
+            const killerOut = this.#playerById(e.killer);
+            const me = this.#cur;
+            const deathEye: Vec3 = me ? [me.position[0], me.position[1] + me.eyeHeight, me.position[2]] : this.#listener;
+            const dist =
+              this.#lastHitDist.get(selfId) ??
+              (killerOut && me ? Math.hypot(killerOut.position[0] - me.position[0], killerOut.position[1] - me.position[1], killerOut.position[2] - me.position[2]) : 0);
+            const weaponName = e.weapon ? (e.weapon === 'frag' ? 'Frag Grenade' : STATS.weapons[e.weapon].traits.name) : e.cause === 'melee' ? 'Melee' : 'Eliminated';
+            const killerScore = driver.scores.find((s) => s.id === e.killer);
+            this.#deathCam = {
+              killerId: e.killer,
+              killerName: e.killerName ?? 'Unknown',
+              killerBot: killerScore?.bot === true,
+              weapon: weaponName,
+              distance: dist,
+              headshot: e.headshot,
+              startedAt: performance.now() / 1000,
+              deathEye,
+              yaw: this.#camera.camera.rotation.y,
+              pitch: this.#camera.camera.rotation.x,
+              killerHp: killerOut?.alive ? killerOut.health : 0,
+              lastKillerPos: killerOut ? [killerOut.position[0], killerOut.position[1] + killerOut.eyeHeight * 0.78, killerOut.position[2]] : null,
+            };
+          }
         }
         if (!e.down) this.#outBy.set(e.victim, e.killer === null || e.killer === e.victim ? null : e.killer === selfId ? 'You' : e.killerName);
         if (e.victim === selfId && !e.down) this.#keeper.died();
@@ -2606,6 +2761,7 @@ export class Game {
           }
         }
         break;
+      }
       case 'revive':
         this.#log.revive(e);
         break;
@@ -2696,8 +2852,26 @@ export class Game {
         this.#play(TRAP_SOUNDS[e.kind], { position: e.position });
         break;
       case 'roundStart':
+        this.#worldView.restoreGlass();
+        this.#deathCam = null;
+        this.#slowMo = null;
+        this.#barrelHeat.reset();
         this.#round(e.attackers);
         break;
+      case 'roundEnd': {
+        const nowS = performance.now() / 1000;
+        if (e.reason === 'eliminated' && this.#lastKill && nowS - this.#lastKill.at <= 2.5) {
+          this.triggerFinalKillSlowMo({
+            label: 'ROUND WINNING KILL',
+            killer: this.#lastKill.killerName,
+            victim: this.#lastKill.victimName,
+            weapon: this.#lastKill.weapon,
+            distance: this.#lastKill.distance,
+            headshot: this.#lastKill.headshot,
+          });
+        }
+        break;
+      }
       case 'charge': {
         if (e.action === 'plant') this.#say('chargePlanted');
         else if (e.action === 'defuse') this.#say('chargeDefused');
@@ -2751,20 +2925,39 @@ export class Game {
         if (e.lines.some((line) => line.reason === 'down')) this.#play('killMarker');
         break;
       }
-      case 'matchEnd':
+      case 'matchEnd': {
+        this.#deathCam = null;
+        const nowS = performance.now() / 1000;
+        if (driver.match?.mode !== 'battle-royale' && this.#lastKill && nowS - this.#lastKill.at <= 2.5) {
+          this.triggerFinalKillSlowMo({
+            label: 'FINAL KILL',
+            killer: this.#lastKill.killerName,
+            victim: this.#lastKill.victimName,
+            weapon: this.#lastKill.weapon,
+            distance: this.#lastKill.distance,
+            headshot: this.#lastKill.headshot,
+          });
+        }
         // Nothing to say here: the end panel's headline (a Battle Royale's victory beat) already says who won, big. A toast said it twice, and showed through the scoreboard on a phone.
         break;
+      }
       case 'matchStart':
         this.#log.reset(selfId);
         this.#newMatch();
         this.#cardMade = null;
         this.#killer = null;
+        this.#deathCam = null;
+        this.#slowMo = null;
+        this.#lastKill = null;
+        this.#lastHitDist.clear();
+        this.#barrelHeat.reset();
         this.#outBy.clear();
         this.#spectateNotice = null;
         this.#allySight.clear();
         this.#pingBoard.clear();
         this.#radar.clear();
         this.#worldView.restoreProps();
+        this.#worldView.restoreGlass();
         break;
     }
     const modeCue = modeEventSound(e, selfId, this.#cur?.team ?? null);

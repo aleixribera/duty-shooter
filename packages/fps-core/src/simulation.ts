@@ -2,7 +2,7 @@ import { hitBody, partCentres, zoneCentre, type HitPose, type HitZone } from './
 import { bulletDamage } from './combat/damage';
 import { blastDamage, moveGrenade, type Grenade, type GrenadeOutput } from './combat/grenade';
 import { smokeAmount, type SmokeCloud } from './combat/smoke';
-import { advance, raycastWorld, solidNormal, solidSpan, type Projectile } from './combat/projectiles';
+import { advance, raycastWorld, sightBlocked, solidNormal, solidSpan, type Projectile } from './combat/projectiles';
 import { PointGrid } from './grid';
 import { fallDamage } from './health';
 import { DEG, distance, dot, length, lerpVec, sub, viewDirection, type Vec3 } from './math';
@@ -204,6 +204,16 @@ export type SimEvent =
     }
   /** A bullet went through a prop (a mannequin head). Props never slow a bullet. */
   | { readonly type: 'prop'; readonly shooter: PlayerId; readonly prop: string; readonly point: Vec3; readonly direction: Vec3 }
+  /** A breakable glass pane shattered (by bullet, melee, grenade blast, or a player moving/mantling through it). */
+  | {
+      readonly type: 'glassBreak';
+      readonly glass: string;
+      readonly point: Vec3;
+      readonly normal: Vec3;
+      readonly direction: Vec3;
+      readonly by: PlayerId | null;
+      readonly cause: 'bullet' | 'melee' | 'grenade' | 'body';
+    }
   | {
       readonly type: 'kill';
       readonly killer: PlayerId | null;
@@ -701,6 +711,69 @@ export class Simulation {
     return this.output();
   }
 
+  /** Restores all breakable glass panes intact (called on new round or match). */
+  resetGlass(): void {
+    this.world.glass.reset();
+  }
+
+  /** Shatters a breakable glass solid if intact, clearing its collision/bullet obstruction and emitting `glassBreak`. */
+  #breakGlass(index: number, point: Vec3, normal: Vec3, direction: Vec3, by: PlayerId | null, cause: 'bullet' | 'melee' | 'grenade' | 'body'): boolean {
+    const id = this.world.glass.ids.get(index);
+    if (!id || !this.world.glass.break(index)) return false;
+    this.#events.push({ type: 'glassBreak', glass: id, point, normal, direction, by, cause });
+    return true;
+  }
+
+  /** Shatters any breakable glass pane the player is actively moving or mantling into, before `pmove` blocks on it. */
+  #breakTouchedGlass(player: PlayerState, cmd: UserCmd, yaw: number): void {
+    if (this.world.glass.ids.size === 0) return;
+    const pos = player.move.position;
+    const vel = player.move.velocity;
+    const moving = Math.abs(cmd.forward) > 0.1 || Math.abs(cmd.right) > 0.1 || Math.hypot(vel[0], vel[2]) > 0.4 || player.move.movement === 'mantle';
+    if (!moving) return;
+    const hw = STATS.stance.hullHalfWidth.value;
+    const reach = hw + 0.22;
+    const minY = pos[1] + 0.12;
+    const maxY = pos[1] + player.move.eyeHeight + 0.18;
+    const fwd = viewDirection(yaw, 0);
+    const moveDir: Vec3 = Math.hypot(vel[0], vel[2]) > 0.4
+      ? [vel[0] / Math.hypot(vel[0], vel[2]), 0, vel[2] / Math.hypot(vel[0], vel[2])]
+      : [fwd[0] * cmd.forward - fwd[2] * cmd.right, 0, fwd[2] * cmd.forward + fwd[0] * cmd.right];
+    const mLen = Math.hypot(moveDir[0], moveDir[2]) || 1;
+    const dir: Vec3 = [moveDir[0] / mLen, 0, moveDir[2] / mLen];
+    const probeX = pos[0] + dir[0] * 0.18;
+    const probeZ = pos[2] + dir[2] * 0.18;
+    for (const index of this.world.movement.inRect(probeX - reach, probeZ - reach, probeX + reach, probeZ + reach)) {
+      if (!this.world.glass.ids.has(index)) continue;
+      const s = this.world.solids[index] as Solid;
+      if (s.max[1] < minY || s.min[1] > maxY) continue;
+      if (probeX + reach < s.min[0] || probeX - reach > s.max[0] || probeZ + reach < s.min[2] || probeZ - reach > s.max[2]) continue;
+      const cx = Math.max(s.min[0], Math.min(s.max[0], pos[0]));
+      const cy = Math.max(s.min[1], Math.min(s.max[1], pos[1] + player.move.eyeHeight * 0.65));
+      const cz = Math.max(s.min[2], Math.min(s.max[2], pos[2]));
+      const point: Vec3 = [cx, cy, cz];
+      this.#breakGlass(index, point, solidNormal(s, point), dir, player.id, 'body');
+    }
+  }
+
+  /** Shatters breakable glass panes within a frag grenade's blast radius. */
+  #shatterGlassInBlast(point: Vec3, thrower: PlayerId): void {
+    if (this.world.glass.ids.size === 0) return;
+    const r = STATS.grenade.radius.value;
+    const candidates = this.world.bullets.inRect(point[0] - r, point[2] - r, point[0] + r, point[2] + r);
+    for (const index of candidates) {
+      if (!this.world.glass.ids.has(index)) continue;
+      const s = this.world.solids[index] as Solid;
+      const centre: Vec3 = [(s.min[0] + s.max[0]) / 2, (s.min[1] + s.max[1]) / 2, (s.min[2] + s.max[2]) / 2];
+      const delta = sub(centre, point);
+      const d = length(delta);
+      if (d > r) continue;
+      if (d > 1.5 && sightBlocked(this.world, point, centre)) continue;
+      const dir: Vec3 = d > 1e-5 ? [delta[0] / d, delta[1] / d, delta[2] / d] : [0, 1, 0];
+      this.#breakGlass(index, centre, solidNormal(s, centre), dir, thrower, 'grenade');
+    }
+  }
+
   #stepPlayer(player: PlayerState, sent: UserCmd | undefined, spawned: Projectile[], melees: { attacker: PlayerState; rewind: number }[]): void {
     const alive = player.health > 0;
     // No usercmd means no input; the view keeps its last angles. A dead player's input is ignored apart from the view.
@@ -722,6 +795,7 @@ export class Simulation {
       cmd = { ...cmd, buttons: cmd.buttons & ~Button.Sprint };
     }
     const view = this.#viewAngles(player);
+    if (alive && !player.downed) this.#breakTouchedGlass(player, cmd, view.yaw);
     pmove(player.move, { ...cmd, yaw: view.yaw, pitch: view.pitch }, this.world, TICK_SECONDS, rowOf(weapon).handling.moveSpeed.value);
     const fell = player.move.landedFrom;
     if (fell !== null) {
@@ -953,6 +1027,7 @@ export class Simulation {
   #explode(g: Grenade): void {
     const point: Vec3 = [g.position[0], g.position[1] + 0.05, g.position[2]];
     this.#events.push({ type: 'explosion', grenade: g.id, thrower: g.thrower, point });
+    this.#shatterGlassInBlast(point, g.thrower);
     const thrower: PlayerInfo = { id: g.thrower, team: g.team, kind: 'player' };
     const bodies = this.#bodiesAt(0);
     // Bodies stand as the tick's moves left them; a melee's lunge may have carried one on a little since.
@@ -1226,6 +1301,17 @@ export class Simulation {
         this.#events.push({ type: 'prop', shooter: p.shooter, prop: solid.prop, point, direction });
         continue;
       }
+      if (this.world.glass.ids.has(index)) {
+        const direction: Vec3 = length > 1e-6 ? [(to[0] - from[0]) / length, (to[1] - from[1]) / length, (to[2] - from[2]) / length] : [0, 0, -1];
+        this.#breakGlass(index, point, solidNormal(solid, point), direction, p.shooter, 'bullet');
+        const row = STATS.penetration.materials[solid.material];
+        if (!row.stops) {
+          p.budget -= (exit - enter) * length * row.cost.value;
+          p.damageScale *= row.damage.value;
+        }
+        p.penetrated = true;
+        continue;
+      }
       this.#events.push({ type: 'impact', shooter: p.shooter, point, normal: solidNormal(solid, point), material: solid.material, side: 'entry' });
       const row = STATS.penetration.materials[solid.material];
       if (row.stops) return enter;
@@ -1425,6 +1511,22 @@ export class Simulation {
       if (!best || flatDist < best.dist) best = { victim, pose, dist: flatDist };
     }
     if (!best) {
+      // Melee swing can shatter a breakable glass pane directly in front of the player.
+      if (this.world.glass.ids.size > 0) {
+        const aimDir = viewDirection(view.yaw, view.pitch);
+        const meleeReach = STATS.melee.lungeRange.value + 0.35;
+        const tip: Vec3 = [eye[0] + aimDir[0] * meleeReach, eye[1] + aimDir[1] * meleeReach, eye[2] + aimDir[2] * meleeReach];
+        const hitGlass = this.world.bullets.firstHit(eye, tip, (idx) => {
+          const s = this.world.solids[idx] as Solid;
+          if (s.prop !== null) return null;
+          return solidSpan(eye, tip, s)?.enter ?? null;
+        });
+        if (hitGlass && this.world.glass.ids.has(hitGlass.index)) {
+          const solid = this.world.solids[hitGlass.index] as Solid;
+          const pt = lerpVec(eye, tip, hitGlass.t);
+          this.#breakGlass(hitGlass.index, pt, solidNormal(solid, pt), aimDir, attacker.id, 'melee');
+        }
+      }
       this.#events.push({ type: 'melee', attacker: attacker.id, victim: null });
       return;
     }

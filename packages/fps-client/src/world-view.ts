@@ -1,5 +1,5 @@
 import type { AmbientSource } from './map-sound';
-import type { ChargeSite, Material, Solid, TerrainData, Vec3, Zone } from '@duty-shooter/fps-core';
+import { isBreakableGlassSolid, type ChargeSite, type Material, type Solid, type TerrainData, type Vec3, type Zone } from '@duty-shooter/fps-core';
 import { abs, attribute, clamp, color, dot, float, fract, fwidth, length, max, min, mix, normalView, normalWorld, normalize, positionView, positionWorld, positionWorldDirection, pow, select, smoothstep, uniform, uv } from 'three/tsl';
 import { Vector2 } from 'three/webgpu';
 import {
@@ -251,11 +251,12 @@ function surfaceGeometries(
   only: readonly number[] | null = null,
   open = openEdges(layout.faces),
   creases = creaseEdges(layout.faces, solids),
+  skipFaces: ReadonlySet<number> | null = null,
 ): Map<string, BufferGeometry> {
   const byFinish = new Map<string, number[]>();
   for (const i of only ?? layout.faces.keys()) {
     const f = layout.faces[i]!;
-    if (f.solid >= 0 && solids[f.solid]!.prop !== null) continue;
+    if ((f.solid >= 0 && solids[f.solid]!.prop !== null) || skipFaces?.has(i)) continue;
     const list = byFinish.get(f.finish) ?? [];
     list.push(i);
     byFinish.set(f.finish, list);
@@ -667,6 +668,8 @@ export class WorldView {
   readonly #plants: PlantsView | null = null;
   /** Props (mannequin heads), drawn on their own so a shot can knock one off. */
   readonly #props = new Map<string, Mesh>();
+  readonly #glassMeshes = new Map<string, Mesh[]>();
+  readonly #brokenGlass = new Set<string>();
   /** Standard materials already switched to probe lighting. */
   readonly #lit = new WeakSet<object>();
   readonly #sign: PopulationSign | null = null;
@@ -723,17 +726,45 @@ export class WorldView {
       });
     this.#root.matrixAutoUpdate = false;
     this.#root.updateMatrix();
+    const glassIds = new Map<number, string>();
+    let nextGlass = 0;
+    for (let i = 0; i < content.solids.length; i++) {
+      if (isBreakableGlassSolid(content.solids[i]!)) glassIds.set(i, `glass-${nextGlass++}`);
+    }
+    const facesByGlass = new Map<string, number[]>();
+    const glassFaceSet = new Set<number>();
+    if (glassIds.size > 0) {
+      for (let fi = 0; fi < layout.faces.length; fi++) {
+        const f = layout.faces[fi]!;
+        const solidIdx = f.solid >= 0 ? f.solid : f.decoration >= 0 ? (content.decorations[f.decoration]?.solid ?? -1) : -1;
+        const gid = glassIds.get(solidIdx);
+        if (!gid) continue;
+        glassFaceSet.add(fi);
+        const list = facesByGlass.get(gid) ?? [];
+        list.push(fi);
+        facesByGlass.set(gid, list);
+      }
+    }
+    const open = openEdges(layout.faces);
+    const creases = content.terrain && hasDistanceDetail() ? new Float32Array(layout.faces.length * 4).fill(-1) : creaseEdges(layout.faces, content.solids);
     if (content.terrain && hasDistanceDetail()) {
       // A map on terrain is too wide to draw whole: its surfaces go in blocks, the far ones with their big solids alone.
-      const open = openEdges(layout.faces);
-      // No crease shade on a map this size: finding them on Zero Island's 316k faces stalls its load by a second or two,
-      // and a weak PC loading the map matters more than its rooms' corners (PLAN.md, objective 2).
-      const creases = new Float32Array(layout.faces.length * 4).fill(-1);
       this.#surfaceBlocks = new SurfaceBlocks(
-        surfaceBlocks(layout, content.solids).map((b) => ({ ...b, near: meshes(surfaceGeometries(layout, content.solids, b.near, open, creases), true), far: meshes(surfaceGeometries(layout, content.solids, b.far, open, creases), false) })),
+        surfaceBlocks(layout, content.solids).map((b) => ({
+          ...b,
+          near: meshes(surfaceGeometries(layout, content.solids, b.near, open, creases, glassFaceSet), true),
+          far: meshes(surfaceGeometries(layout, content.solids, b.far, open, creases, glassFaceSet), false),
+        })),
       );
       this.#root.add(this.#surfaceBlocks.root);
-    } else this.#root.add(...meshes(surfaceGeometries(layout, content.solids), true));
+    } else this.#root.add(...meshes(surfaceGeometries(layout, content.solids, null, open, creases, glassFaceSet), true));
+    // Each breakable glass pane (+ its inner sash bars) gets its own lightweight mesh sharing the existing surface
+    // materials (zero new shaders), so `mesh.visible = false` hides it cleanly on both WebGPU and WebGL2.
+    for (const [gid, faceIndices] of facesByGlass) {
+      const built = meshes(surfaceGeometries(layout, content.solids, faceIndices, open, creases, null), false);
+      this.#glassMeshes.set(gid, built);
+      this.#root.add(...built);
+    }
     if (content.horizon) {
       const finish = layout.finishes[content.horizon.ground];
       if (!finish) throw new Error(`Unknown horizon finish "${content.horizon.ground}"`);
@@ -995,6 +1026,37 @@ export class WorldView {
   /** Puts every prop back (a new match). */
   restoreProps(): void {
     for (const mesh of this.#props.values()) mesh.visible = true;
+  }
+
+  /** Hides a shattered breakable glass pane immediately on both WebGPU and WebGL2. */
+  breakGlass(id: string): boolean {
+    if (this.#brokenGlass.has(id)) return false;
+    const list = this.#glassMeshes.get(id);
+    if (!list) return false;
+    this.#brokenGlass.add(id);
+    for (const mesh of list) mesh.visible = false;
+    return true;
+  }
+
+  /** Syncs shattered glass panes to `ids` (late-joiners and round/match resets). */
+  syncBrokenGlass(ids: readonly string[]): void {
+    const next = new Set(ids);
+    for (const id of [...this.#brokenGlass]) {
+      if (!next.has(id)) this.#restoreGlassOne(id);
+    }
+    for (const id of ids) this.breakGlass(id);
+  }
+
+  /** Restores all shattered glass panes intact (new round / match). */
+  restoreGlass(): void {
+    for (const id of [...this.#brokenGlass]) this.#restoreGlassOne(id);
+  }
+
+  #restoreGlassOne(id: string): void {
+    const list = this.#glassMeshes.get(id);
+    this.#brokenGlass.delete(id);
+    if (!list) return;
+    for (const mesh of list) mesh.visible = true;
   }
 
   /**

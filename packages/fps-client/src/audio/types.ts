@@ -39,6 +39,7 @@ export type SoundEventName =
   | 'smokePop' // a smoke canister popping and hissing out its cloud
   | 'flashBang' // a flash going off: a hard bright crack
   | 'impact' // bullet hitting a surface: params.material
+  | 'glassShatter' // a breakable window pane shattering into shards
   | 'casing' // shell casing bounce: params.material
   | 'bulletCrack' // supersonic crack of a bullet passing near the listener
   | 'hitMarker'
@@ -164,6 +165,11 @@ export interface SoundSystem {
    * away under it, then comes back. `strength` 0..1 (see tinnitusStrength).
    */
   tinnitus(strength: number, seconds?: number): void;
+  /**
+   * Final-kill / round-win slow-motion audio swell: brief bass-drop low-pass sweep over `duration` s
+   * before smoothly opening back up.
+   */
+  slowMo?(duration?: number): void;
   /** The announcer is saying a line `seconds` long: everything but the UI makes room for it. */
   duckForVoice(seconds: number): void;
   /** Fades out, over `fade` s (a click's length unless given), every voice of `events` that is sounding or waiting to. */

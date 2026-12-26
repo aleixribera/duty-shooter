@@ -188,8 +188,32 @@ const CSS = `
 .ds-climax b { display: block; font-family: var(--ds-font-display); font-size: var(--ds-type-heading); line-height: 1.05; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ds-light); text-shadow: 0 0 22px var(--ds-light-glow); }
 .ds-climax small { display: block; margin-top: 2px; font-size: var(--ds-type-small); color: var(--ds-text-2); letter-spacing: 0.04em; }
 .ds-hud.boarded .ds-climax { visibility: hidden; }
+/* Killer-focus death cam card: compact Backlit graphite plate in upper-middle band, keeping the 3 bottom loadout plates 100% unobstructed at desktop & phone widths. */
+.ds-killcard { position: absolute; left: 50%; top: calc(120px + var(--ds-safe-t)); transform: translateX(-50%); --ds-ch: 10px; --ds-fill: var(--ds-plate-solid); padding: 9px 18px 10px 18px; min-width: min(320px, calc(100vw - 32px)); max-width: calc(100vw - 32px); box-sizing: border-box; pointer-events: none; text-shadow: none; display: none; box-shadow: inset 3px 0 0 var(--ds-alert); }
+.ds-killcard.on { display: block; }
+.ds-killcard .kc-top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.ds-killcard .kc-who { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.ds-killcard .kc-k { font-size: var(--ds-type-small); color: var(--ds-text-3); text-transform: uppercase; letter-spacing: 0.08em; flex: none; }
+.ds-killcard .kc-name { font-family: var(--ds-font-display); font-size: var(--ds-type-heading); font-weight: 700; line-height: 1.1; color: var(--ds-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ds-killcard .kc-hs { font-family: var(--ds-font-display); font-size: var(--ds-type-small); font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ds-alert); flex: none; }
+.ds-killcard .kc-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; margin-top: 4px; font-size: var(--ds-type-small); color: var(--ds-text-2); font-variant-numeric: tabular-nums; }
+.ds-killcard .kc-meta b { font-family: var(--ds-font-display); font-weight: 600; color: var(--ds-text); }
+.ds-killcard .kc-meta .kc-hp { color: var(--ds-alert); font-weight: 700; }
+.ds-killcard .kc-respawn { margin-left: auto; color: var(--ds-text-2); font-family: var(--ds-font-display); font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; }
+.ds-hud.boarded .ds-killcard { visibility: hidden; }
+@media (max-width: 640px) { .ds-killcard { top: calc(96px + var(--ds-safe-t)); padding: 7px 12px 8px 14px; } .ds-killcard .kc-name { font-size: var(--ds-type-body); } .ds-killcard .kc-meta { gap: 2px 8px; } .ds-hud:has(.ds-killcard.on) .ds-feed { visibility: hidden; } }
+@media (max-height: 520px) { .ds-killcard { top: calc(74px + var(--ds-safe-t)); padding: 6px 12px 7px 14px; } .ds-killcard .kc-name { font-size: var(--ds-type-body); } }
+/* Final-Kill / Round-Win slow-mo Backlit plate: lit cut-corner graphite plate showing killer, weapon, and distance. */
+.ds-finalkill { position: absolute; left: 50%; top: calc(124px + var(--ds-safe-t)); transform: translateX(-50%); --ds-ch: 10px; padding: 11px 24px 12px; max-width: calc(100vw - 32px); box-sizing: border-box; text-align: center; pointer-events: none; display: none; text-shadow: none; }
+.ds-finalkill.on { display: block; animation: ds-lit-reveal 360ms var(--ds-ease); }
+.ds-finalkill b { display: block; font-family: var(--ds-font-display); font-size: var(--ds-type-heading); line-height: 1.05; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ds-light); text-shadow: 0 0 22px var(--ds-light-glow); }
+.ds-finalkill .fk-sub { display: flex; align-items: baseline; justify-content: center; flex-wrap: wrap; gap: 4px 10px; margin-top: 4px; font-size: var(--ds-type-body); color: var(--ds-text); font-variant-numeric: tabular-nums; }
+.ds-finalkill .fk-sub .fk-dim { color: var(--ds-text-2); font-size: var(--ds-type-small); }
+.ds-finalkill .fk-sub .fk-hs { color: var(--ds-alert); font-family: var(--ds-font-display); font-size: var(--ds-type-small); font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+.ds-hud.boarded .ds-finalkill { visibility: hidden; }
+@media (max-width: 640px) { .ds-finalkill { top: calc(92px + var(--ds-safe-t)); padding: 9px 16px 10px; } .ds-finalkill .fk-sub { font-size: var(--ds-type-small); } }
 @media (prefers-reduced-motion: reduce) {
-  .ds-round h2.count, .ds-end h2 { animation: none; }
+  .ds-round h2.count, .ds-end h2, .ds-finalkill.on { animation: none; }
 }
 .ds-match .sub { font-size: var(--ds-type-small); color: var(--ds-text-2); margin-top: 3px; white-space: nowrap; text-transform: uppercase; letter-spacing: 0.08em; }
 .ds-match > .roster { flex-direction: row; gap: 4px; padding: 6px 8px; }
@@ -334,6 +358,48 @@ const CSS = `
 @media (max-width: 640px) { .ds-toast { bottom: calc(164px + var(--ds-safe-b)); width: calc(100vw - 24px); padding: 8px 12px 8px 16px; font-size: var(--ds-type-body); } }
 `;
 
+/** Compact Backlit killer card shown during the 2.5 s killer-focus death cam in arena modes. */
+export interface KillerCardState {
+  readonly name: string;
+  readonly bot?: boolean;
+  readonly weapon: string;
+  readonly distance: number;
+  readonly hp: number;
+  readonly headshot?: boolean;
+}
+
+/** Backlit climax plate shown during the 1.8 s Final-Kill / Round-Win slow-mo beat. */
+export interface FinalKillState {
+  readonly label: string;
+  readonly killer: string;
+  readonly victim: string;
+  readonly weapon: string;
+  readonly distance: number;
+  readonly headshot?: boolean;
+}
+
+/** Renders the compact Backlit killer card inner HTML (pure helper for unit tests). */
+export function killerCardHtml(card: KillerCardState, waiting: string): string {
+  const hp = Math.max(0, Math.round(card.hp));
+  const dist = Math.max(0, Math.round(card.distance));
+  const hs = card.headshot ? '<span class="kc-hs">Headshot</span>' : '';
+  const resp = waiting ? `<span class="kc-respawn">${escape(waiting)}</span>` : '';
+  return (
+    `<div class="kc-top"><span class="kc-who"><span class="kc-k">Eliminated by</span><span class="kc-name">${playerName(card.name, card.bot === true)}</span></span>${hs}</div>` +
+    `<div class="kc-meta"><b>${escape(card.weapon)}</b><span>${dist} m</span><span class="kc-hp">${hp} HP left</span>${resp}</div>`
+  );
+}
+
+/** Renders the Backlit Final-Kill slow-mo plate inner HTML (pure helper for unit tests). */
+export function finalKillHtml(fk: FinalKillState): string {
+  const dist = Math.max(0, Math.round(fk.distance));
+  const hs = fk.headshot ? '<span class="fk-hs">Headshot</span>' : '';
+  return (
+    `<b>${escape(fk.label)}</b>` +
+    `<div class="fk-sub"><span>${escape(fk.killer)}</span><span class="fk-dim">▸ ${escape(fk.victim)}</span><span class="fk-dim">·</span><span>${escape(fk.weapon)}</span><span class="fk-dim">${dist} m</span>${hs}</div>`
+  );
+}
+
 /** Backlit climax banner copy for streak milestones, clutch rounds, and final-kill / match-point moments. */
 export type ClimaxReason = 'streak5' | 'streak10' | 'clutch' | 'finalKill';
 
@@ -411,6 +477,10 @@ export interface HudState {
   readonly grenades?: readonly GrenadeWarning[];
   /** Dead with a next life to come: the three kept loadouts to pick the next life's from (PLAN item 9d), or null. */
   readonly kits?: KitPlatesState | null;
+  /** Compact Backlit killer card during the 2.5 s killer-focus death cam, or null. */
+  readonly killerCard?: KillerCardState | null;
+  /** Backlit FINAL KILL plate during the 1.8 s slow-mo climax, or null. */
+  readonly finalKill?: FinalKillState | null;
   /** Backlit Tactical Minimap / Radar for arena modes; null in Battle Royale, Practice Range, or while out. */
   readonly minimap?: MinimapState | null;
   readonly dt: number;
@@ -728,6 +798,8 @@ export class Hud {
   readonly #card: MatchCardView;
   readonly #recap: HTMLDivElement;
   readonly #concuss: HTMLDivElement;
+  readonly #killCard: HTMLDivElement;
+  readonly #finalKill: HTMLDivElement;
   #traceShots: { yaw: number; pitch: number }[] = [];
   #flash = 0;
   #concussion = 0;
@@ -805,6 +877,8 @@ export class Hud {
     this.#revive = el('div', 'ds-action ds-plate', this.root);
     this.#round = el('div', 'ds-round ds-plate', this.root);
     this.#climax = el('div', 'ds-climax ds-plate is-lit', this.root);
+    this.#killCard = el('div', 'ds-killcard ds-plate', this.root);
+    this.#finalKill = el('div', 'ds-finalkill ds-plate is-lit', this.root);
     this.#end = el('div', 'ds-end', this.root);
     this.#endHead = el('div', 'head ds-plate', this.#end);
     this.#endMine = el('div', 'mine ds-plate ds-gain', this.#end);
@@ -1209,7 +1283,16 @@ export class Hud {
     // Watching someone, the line leaves the middle of their view after a moment: the panel says when you're back (ticket 110).
     this.#outFor = self && !self.alive ? this.#outFor + dt : 0;
     const watching = state.spectator != null && this.#outFor > OUT_LINE_S;
-    this.#text(this.#center, state.message ?? (self && !self.alive && !banner && !quiet && !watching ? `You died${waiting}` : ''));
+    const killerCard = !state.message && !banner && !quiet && self && !self.alive ? (state.killerCard ?? null) : null;
+    this.#killCard.classList.toggle('on', killerCard !== null);
+    if (killerCard) {
+      const waitText = charge ? 'Back next round' : state.respawnIn === null ? '' : state.respawnIn > 0.05 ? `Respawning in ${Math.ceil(state.respawnIn)}` : 'Respawning';
+      this.#set(this.#killCard, killerCardHtml(killerCard, waitText));
+    }
+    const finalKill = state.finalKill ?? null;
+    this.#finalKill.classList.toggle('on', finalKill !== null);
+    if (finalKill) this.#set(this.#finalKill, finalKillHtml(finalKill));
+    this.#text(this.#center, state.message ?? (self && !self.alive && !banner && !quiet && !watching && !killerCard && !finalKill ? `You died${waiting}` : ''));
     const prompt = state.message ? null : (state.prompt ?? null);
     if (prompt !== null) this.#text(this.#prompt, prompt);
 

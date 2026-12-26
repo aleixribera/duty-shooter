@@ -1,4 +1,4 @@
-import { STATS, heldRow, mantleDuration, type MantleBand, type PlayerOutput, type Vec3 } from '@duty-shooter/fps-core';
+import { STATS, angleDelta, heldRow, mantleDuration, type MantleBand, type PlayerOutput, type Vec3 } from '@duty-shooter/fps-core';
 import { PerspectiveCamera } from 'three/webgpu';
 import { Stride, fallSpeed, gaitOf, onFoot, strafeSpeed } from './motion';
 import { adsFovDeg, verticalFov, type Settings } from './settings';
@@ -6,6 +6,58 @@ import { Spring } from './spring';
 export { shotPose } from './surfaces/ending';
 
 const DEG = Math.PI / 180;
+
+/** Duration (s) of the killer-focus death cam in arena modes. */
+export const DEATH_CAM_DURATION = 2.5;
+
+/**
+ * Smoothly turns and eases the death camera from the victim's death eye pose toward the killer's live position.
+ * Pure helper so unit tests can verify angle convergence and wall-safe slight drop/pullback.
+ */
+export function deathCamPose(
+  deathEye: Vec3,
+  currentYaw: number,
+  currentPitch: number,
+  killerTarget: Vec3 | null,
+  elapsed: number,
+  dt: number,
+): { readonly position: Vec3; readonly yaw: number; readonly pitch: number } {
+  const drop = Math.min(1, Math.max(0, elapsed / 0.45));
+  const easeDrop = drop * drop * (3 - 2 * drop);
+  // Gentle 0.35 m drop toward the ground so the view feels like falling without clipping into the floor.
+  const position: Vec3 = [deathEye[0], deathEye[1] - 0.35 * easeDrop, deathEye[2]];
+  if (!killerTarget) return { position, yaw: currentYaw, pitch: currentPitch };
+  const dx = killerTarget[0] - position[0];
+  const dy = killerTarget[1] - position[1];
+  const dz = killerTarget[2] - position[2];
+  const horiz = Math.hypot(dx, dz);
+  if (horiz < 1e-4 && Math.abs(dy) < 1e-4) return { position, yaw: currentYaw, pitch: currentPitch };
+  const targetYaw = Math.atan2(-dx, -dz);
+  const targetPitch = Math.max(-75 * DEG, Math.min(75 * DEG, Math.atan2(dy, Math.max(1e-4, horiz))));
+  const k = 1 - Math.exp(-Math.max(0, dt) * 6.5);
+  return {
+    position,
+    yaw: currentYaw + angleDelta(currentYaw, targetYaw) * k,
+    pitch: currentPitch + (targetPitch - currentPitch) * k,
+  };
+}
+
+/** Final-kill / round-win slow-mo climax duration (s) and visual time dilation factor. */
+export const SLOW_MO_DURATION = 1.8;
+export const SLOW_MO_SCALE = 0.25;
+
+/**
+ * Visual time scale during the final-kill / round-win slow-mo climax: 0.25x through the climax,
+ * easing smoothly back to 1.0x in the final 0.25 s; always 1.0x when `reducedMotion` is true
+ * or once `elapsed >= duration` (hard timeout guarantee so match end / results never stall).
+ */
+export function slowMoTimeScale(elapsed: number, duration: number = SLOW_MO_DURATION, reducedMotion = false): number {
+  if (reducedMotion || !Number.isFinite(elapsed) || elapsed < 0 || elapsed >= duration || duration <= 0) return 1;
+  const rampOut = 0.25;
+  if (elapsed <= duration - rampOut) return SLOW_MO_SCALE;
+  const t = Math.min(1, (elapsed - (duration - rampOut)) / rampOut);
+  return SLOW_MO_SCALE + (1 - SLOW_MO_SCALE) * (t * t * (3 - 2 * t));
+}
 
 /** Movement FOV, as a multiplier: punchy kick at sprint and slide speed, eased crisply in and out, and never while aiming. */
 export const MOVE_FOV: Partial<Record<PlayerOutput['movement'], number>> = { sprint: 1.06, slide: 1.09 };

@@ -1,7 +1,7 @@
 export type { Vec3 } from './math';
 export { DEG, angleDelta, anglesOf, viewDirection } from './math';
-export { MATERIALS, box, createWorld, orientedBox, playerClip, yawBox } from './world';
-export type { Blocks, Concealment, Ladder, Material, Orientation, Solid, World, WorldOptions } from './world';
+export { MATERIALS, box, createWorld, isBreakableGlassSolid, orientedBox, playerClip, yawBox } from './world';
+export type { Blocks, Concealment, Ladder, Material, Orientation, Solid, World, WorldGlass, WorldOptions } from './world';
 export { Terrain } from './terrain';
 export { SOFT_DEPTH, softConcealment } from './soft-cover';
 export type { SoftCover, SoftCoverOptions } from './soft-cover';

@@ -259,7 +259,7 @@ const MAX_NAME = 16;
 /** Ticks over which a match that seats its own wakes its bots. */
 const WAKE_TICKS = 30;
 /** Events repeated in later snapshots (lost packets still reach the feed); the rest (shots, impacts, reloads) are cosmetic and sent once. */
-export const IMPORTANT = new Set(['hit', 'kill', 'down', 'revive', 'killFeed', 'matchEnd', 'matchStart', 'explosion', 'capture', 'roundStart', 'roundEnd', 'charge', 'stage', 'drop', 'card', 'reboot', 'ping', 'squadOut', 'killLeader', 'score']);
+export const IMPORTANT = new Set(['hit', 'kill', 'down', 'revive', 'killFeed', 'matchEnd', 'matchStart', 'explosion', 'capture', 'roundStart', 'roundEnd', 'charge', 'stage', 'drop', 'card', 'reboot', 'ping', 'squadOut', 'killLeader', 'score', 'glassBreak']);
 
 interface Client {
   readonly connection: Connection;
@@ -422,6 +422,8 @@ export class GameServer {
   #seatIndex: SeatIndex;
   /** Props shot this match; cleared when a match starts. */
   readonly #popped = new Set<string>();
+  /** Breakable glass panes shattered this round/match; cleared on round or match start. */
+  readonly #brokenGlass = new Set<string>();
   readonly #bots = new Map<PlayerId, BotSeat>();
   /** Each person's form and the edge it gives the bots fighting them (PLAN 9h). */
   readonly #adapter = new BotAdapter();
@@ -770,6 +772,11 @@ export class GameServer {
     return [...this.#popped];
   }
 
+  /** Ids of breakable glass panes shattered this round/match, in the order they broke. */
+  get brokenGlass(): readonly string[] {
+    return [...this.#brokenGlass];
+  }
+
   #accept(connection: Connection): void {
     const client: Client = { connection, id: null, name: '', ack: 0, queue: new Map(), spare: Infinity, spareTicks: 0, sticky: {}, sentTick: this.#last.tick, seats: new Map(), pace: 1, behind: 0, floor: Infinity, floorBefore: Infinity, floorSince: this.#last.tick, clear: 0, patience: PATIENCE, spedUp: -Infinity, ping: 0, allowance: this.#rate * RATE_BURST, refilled: this.simulation.time, heard: this.simulation.time, token: '', script: false, loadout: null, watch: null };
     this.#clients.add(client);
@@ -1087,7 +1094,9 @@ export class GameServer {
     this.#result = null;
     this.#votes.clear();
     this.#popped.clear();
-    this.#stale.add('popped').add('scores').add('match');
+    this.#brokenGlass.clear();
+    this.simulation.resetGlass();
+    this.#stale.add('popped').add('brokenGlass').add('scores').add('match');
     this.#planAt = 0;
     this.#protectedSince.clear();
     this.#endStandIns();
@@ -1581,7 +1590,10 @@ export class GameServer {
       this.#protectedSince.delete(e.shooter);
       this.#firedAt.set(e.shooter, out.tick);
     }
-    for (const e of out.events) if (e.type === 'prop') this.#popped.add(e.prop);
+    for (const e of out.events) {
+      if (e.type === 'prop') this.#popped.add(e.prop);
+      else if (e.type === 'glassBreak') this.#brokenGlass.add(e.glass);
+    }
     const played = this.#phase === 'playing' ? this.#playing(out) : this.#intermission();
     const pinged = this.#takePings();
     this.#lastTraps = this.#phase === 'playing' ? this.#traps.step(out.players, this.simulation.time) : NO_TRAPS;
@@ -1649,6 +1661,7 @@ export class GameServer {
     for (const e of out.events) {
       if (e.type === 'kill' || e.type === 'revive') eventful = true;
       else if (e.type === 'prop') this.#stale.add('popped');
+      else if (e.type === 'glassBreak') this.#stale.add('brokenGlass');
     }
     // An objective pays out as it's held, with no event to say so. A Battle Royale's moves only with an event.
     const shown = this.#mode.objective();
@@ -1894,8 +1907,13 @@ export class GameServer {
     // Preparation over: every seat's loadout is locked for the match.
     if (this.#mode.id === BATTLE_ROYALE && !this.#countingDown && !this.#locked) this.#locked = new Map(ctx.players.map((p) => [p.id, this.#loadoutOf(p.id).loadout]));
     const events = this.#mode.onEvents(out.events, ctx);
-    // A new round puts everyone back at their side's spawns, alive and with the loadout they picked.
-    if (events.some((e) => e.type === 'roundStart')) for (const seat of this.#seats()) this.#spawn(seat.id, this.#mode.chooseSpawn(seat.id, this.#context()));
+    // A new round puts everyone back at their side's spawns, alive and with the loadout they picked, and restores shattered glass.
+    if (events.some((e) => e.type === 'roundStart')) {
+      this.#brokenGlass.clear();
+      this.simulation.resetGlass();
+      this.#stale.add('brokenGlass');
+      for (const seat of this.#seats()) this.#spawn(seat.id, this.#mode.chooseSpawn(seat.id, this.#context()));
+    }
     // A new level (gun game) re-arms a living player where they stand with its weapon.
     for (const e of events) {
       if (e.type !== 'level' || !this.simulation.playerState(e.player)?.health) continue;
@@ -2078,6 +2096,8 @@ export class GameServer {
         return this.#pings;
       case 'popped':
         return [...this.#popped];
+      case 'brokenGlass':
+        return [...this.#brokenGlass];
       case 'match':
         return this.matchStatus();
     }

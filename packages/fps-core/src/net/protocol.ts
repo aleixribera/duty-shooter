@@ -12,7 +12,7 @@ import { parsePing, type PingRequest } from '../pings';
 export { STICKY_FIELDS, type StickyField } from './codec';
 
 /** Bumped whenever the messages change; client and server must agree. */
-export const PROTOCOL_VERSION = 35;
+export const PROTOCOL_VERSION = 36;
 
 /** Usercmds a client repeats in every packet, so a lost packet's usercmds arrive with the next one. */
 export const REDUNDANT_CMDS = 8;
@@ -221,6 +221,8 @@ export interface Snapshot {
   readonly pings: Readonly<Record<string, number>>;
   /** Ids of the props shot this match (mannequin heads knocked off), in the order they went. */
   readonly popped: readonly string[];
+  /** Ids of breakable glass panes shattered this round/match, in the order they broke. */
+  readonly brokenGlass?: readonly string[];
   /** Grenades in flight or on the ground. */
   readonly grenades: readonly GrenadeOutput[];
   readonly match: MatchStatus;

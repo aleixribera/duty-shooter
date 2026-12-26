@@ -124,6 +124,40 @@ export function impactVoice(): Voice & VoiceExtras {
   });
 }
 
+/** Full breakable glass pane shatter: crisp fracture snap, dense multi-mode crystalline burst, and tinkling falling shards. */
+function renderGlassShatter(rng: Rng, sr: number): Float32Array[] {
+  const dst = buffer(sr, 0.95);
+  // 1. Sharp fracture snap + mid-high pane pop.
+  noiseBurst(dst, sr, rng, { at: 0, attack: 0.0001, tau: 0.0022, gain: 1.0, mode: 'highpass', freq: 2400, length: 0.018 });
+  noiseBurst(dst, sr, rng, { at: 0.002, attack: 0.0004, tau: 0.014, gain: 0.65, mode: 'bandpass', freq: rng.range(1400, 2100), q: 1.1 });
+  // 2. Primary shatter burst: staggered crystalline modal clusters across 2.2–9.2 kHz.
+  for (const t of scatter(rng, 38, 0, 0.24, 1.7)) {
+    const f = rng.range(2200, 9200);
+    modes(dst, sr, t, [f, f * 1.41, f * 2.17], [1, 0.55, 0.3], [rng.range(0.025, 0.095), 0.028, 0.014], rng.range(0.08, 0.28));
+  }
+  // 3. Secondary tinkling shower as shards hit the sill and floor.
+  for (const t of scatter(rng, 20, 0.16, 0.72, 1.3)) {
+    const f = rng.range(3600, 10500);
+    modes(dst, sr, t, [f, f * 1.63], [1, 0.45], [rng.range(0.014, 0.045), 0.012], rng.range(0.04, 0.14));
+  }
+  debris(dst, sr, rng, 0.004, 0.55, 3800, 0.52, { hp: 3400 });
+  return [finish(dst, sr, 0.65, 140)];
+}
+
+export function glassShatterVoice(): Voice & VoiceExtras {
+  return synthVoice({
+    id: 'glassShatter',
+    variants: 4,
+    keys: ['shatter'],
+    key: () => 'shatter',
+    render: (_key, rng, sr) => renderGlassShatter(rng, sr),
+    gain: () => 0.9,
+    rateJitter: 0.05,
+    gainJitterDb: 1.2,
+    duration: 0.95,
+  });
+}
+
 /** Brass casing bouncing: each bounce rings the thin tube's modes; the surface sets damping. */
 function renderCasing(material: SurfaceMaterial, rng: Rng, sr: number): Float32Array[] {
   const dst = buffer(sr, 0.45);

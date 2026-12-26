@@ -38,11 +38,14 @@ export class SolidIndex {
   readonly #propCells = new Map<number, number[]>();
   /** What {@link #propsNear} found: reused, as `firstHit` asks it thousands of times a tick. */
   readonly #nearProps: number[] = [];
+  /** Optional per-solid mask: 1 means temporarily disabled (e.g. a shattered glass pane). */
+  readonly #disabled: Uint8Array | null;
 
   /** `room` is how many solids the list may grow to with props. */
-  constructor(solids: readonly Solid[], members: readonly number[], cellSize: number | null, room = solids.length) {
+  constructor(solids: readonly Solid[], members: readonly number[], cellSize: number | null, room = solids.length, disabled: Uint8Array | null = null) {
     this.#solids = solids;
     this.#members = members;
+    this.#disabled = disabled;
     this.#stamp = new Uint32Array(Math.max(room, solids.length));
     if (cellSize === null || members.length === 0) {
       this.#cell = 0;
@@ -156,7 +159,12 @@ export class SolidIndex {
   }
 
   #inGrid(x0: number, z0: number, x1: number, z1: number): readonly number[] {
-    if (this.#cell === 0) return this.#members;
+    if (this.#cell === 0) {
+      if (!this.#disabled) return this.#members;
+      const out: number[] = [];
+      for (const i of this.#members) if (this.#disabled[i] === 0) out.push(i);
+      return out;
+    }
     const lx = Math.min(x0, x1) - MARGIN;
     const hx = Math.max(x0, x1) + MARGIN;
     const lz = Math.min(z0, z1) - MARGIN;
@@ -193,8 +201,9 @@ export class SolidIndex {
       return min[1] > hy || max[1] < ly || min[0] > hx || max[0] < lx || min[2] > hz || max[2] < lz;
     };
     if (this.#cell === 0) {
+      const disabled = this.#disabled;
       for (const index of this.#members) {
-        if (apart(index)) continue;
+        if (disabled?.[index] === 1 || apart(index)) continue;
         const t = test(index);
         if (t !== null && (t < bestT || (t === bestT && index < bestIndex))) {
           bestT = t;
@@ -242,7 +251,12 @@ export class SolidIndex {
   }
 
   #onSegment(a: Vec3, b: Vec3): readonly number[] {
-    if (this.#cell === 0) return this.#members;
+    if (this.#cell === 0) {
+      if (!this.#disabled) return this.#members;
+      const out: number[] = [];
+      for (const i of this.#members) if (this.#disabled[i] === 0) out.push(i);
+      return out;
+    }
     const visit = this.#nextVisit();
     const out: number[] = [];
     this.#walk(a, b, (cell) => {
@@ -262,9 +276,10 @@ export class SolidIndex {
   }
 
   #collect(cell: number, visit: number, out: number[]): void {
+    const disabled = this.#disabled;
     for (let k = this.#start[cell]!, end = this.#start[cell + 1]!; k < end; k++) {
       const i = this.#items[k]!;
-      if (this.#stamp[i] === visit) continue;
+      if (this.#stamp[i] === visit || disabled?.[i] === 1) continue;
       this.#stamp[i] = visit;
       out.push(i);
     }

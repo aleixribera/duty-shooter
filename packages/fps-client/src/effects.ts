@@ -103,7 +103,64 @@ interface Particle {
  * bright streak along its own flight. `flame`: fire, white at the heart.
  * `ring`: a thin bright ring, for a blast's shock.
  */
-type Kind = 'puff' | 'chip' | 'spark' | 'flame' | 'ring';
+type Kind = 'puff' | 'chip' | 'glass' | 'spark' | 'flame' | 'ring';
+
+/** Rapid-fire barrel heat-wisp tracker: after 6+ rapid shots, emits subtle rising heat-smoke wisps once firing pauses. */
+export const BARREL_HEAT_SHOTS = 6;
+const BARREL_HEAT_GAP = 0.45;
+const BARREL_HEAT_PAUSE = 0.14;
+const BARREL_HEAT_DECAY = 0.45;
+const BARREL_HEAT_INTERVAL = 0.085;
+
+export class BarrelHeatTracker {
+  #burst = 0;
+  #lastShot = -Infinity;
+  #heat = 0;
+  #emitClock = 0;
+
+  /** Records a local firearm shot at simulation time `time` (s). */
+  recordShot(time: number): void {
+    if (time - this.#lastShot <= BARREL_HEAT_GAP) this.#burst += 1;
+    else this.#burst = 1;
+    this.#lastShot = time;
+    if (this.#burst >= BARREL_HEAT_SHOTS) {
+      this.#heat = Math.min(1, 0.55 + (this.#burst - BARREL_HEAT_SHOTS) * 0.09);
+    }
+  }
+
+  /** Clears heat (on weapon switch, death, or respawn). */
+  reset(): void {
+    this.#burst = 0;
+    this.#lastShot = -Infinity;
+    this.#heat = 0;
+    this.#emitClock = 0;
+  }
+
+  get heat(): number {
+    return this.#heat;
+  }
+
+  get burst(): number {
+    return this.#burst;
+  }
+
+  /** Advances heat cooling and reports whether a rising barrel heat-smoke wisp should emit this frame. */
+  update(time: number, dt: number): { readonly active: boolean; readonly intensity: number; readonly shouldEmit: boolean } {
+    if (this.#heat <= 0) return { active: false, intensity: 0, shouldEmit: false };
+    const since = time - this.#lastShot;
+    if (since < BARREL_HEAT_PAUSE) return { active: false, intensity: this.#heat, shouldEmit: false };
+    this.#heat = Math.max(0, this.#heat - dt * BARREL_HEAT_DECAY);
+    if (this.#heat < 0.05) {
+      this.#heat = 0;
+      this.#burst = 0;
+      return { active: false, intensity: 0, shouldEmit: false };
+    }
+    this.#emitClock += dt;
+    const shouldEmit = this.#emitClock >= BARREL_HEAT_INTERVAL;
+    if (shouldEmit) this.#emitClock -= BARREL_HEAT_INTERVAL;
+    return { active: true, intensity: this.#heat, shouldEmit };
+  }
+}
 
 const tmp = new Object3D();
 const tmpQ = new Quaternion();
@@ -257,6 +314,18 @@ function particleMaterial(kind: Kind, clearSight = false): MeshBasicNodeMaterial
     material.colorNode = haze(tint.mul(ambient.add(sunColor.mul(sun).mul(0.3))).mul(facet.mul(glint)) as N3) as never;
     // A shard: a lopsided diamond.
     material.opacityNode = step(abs(p.x).add(abs(p.y).mul(0.62)).add(p.x.mul(p.y).mul(0.4)), float(0.86)).mul(alpha);
+  } else if (kind === 'glass') {
+    const around = attribute<'vec3'>('pAmbient', 'vec3') as unknown as N3;
+    const ambient = horizonColor.add(skyZenith).mul(0.5).mul(sun.mul(0.35).add(0.65)).mul(around);
+    // Glittering crystalline shard: sharp faceted specular flash as it tumbles in flight (multiply instead of pow to avoid WGSL NaN).
+    const s = clamp(cos(roll.mul(3.0).add(seed.mul(12.56))).mul(0.5).add(0.5), 0, 1);
+    const sparkle = s.mul(s).mul(s);
+    const edge = smoothstep(float(0.35), float(0.88), abs(p.x).add(abs(p.y).mul(0.7)));
+    const spec = vec3(1.0, 0.99, 0.96).mul(sparkle.mul(1.85).add(edge.mul(0.45)));
+    material.colorNode = haze(tint.mul(ambient.add(sunColor.mul(sun).mul(0.5))).add(spec) as N3) as never;
+    // Sharp triangular/polygonal glass splinter.
+    const tri = step(abs(p.x).add(abs(p.y).mul(0.55)).add(p.x.mul(p.y).mul(0.48)), float(0.88));
+    material.opacityNode = tri.mul(alpha.mul(mix(float(0.68), float(0.98), clamp(sparkle.add(edge), 0, 1))));
   } else if (kind === 'spark') {
     const across = clamp(float(1).sub(abs(p.x)), 0, 1);
     const along = clamp(float(1).sub(abs(p.y)), 0, 1);
@@ -307,7 +376,7 @@ class ParticleLayer {
     this.#data = new InstancedBufferAttribute(new Float32Array(max * 4), 4);
     this.#color = new InstancedBufferAttribute(new Float32Array(max * 3), 3);
     this.#seed = new InstancedBufferAttribute(new Float32Array(max), 1);
-    const probeLit = kind === 'puff' || kind === 'chip';
+    const probeLit = kind === 'puff' || kind === 'chip' || kind === 'glass';
     this.#ambient = probeLit ? new InstancedBufferAttribute(new Float32Array(max * 3).fill(1), 3) : null;
     for (const a of [this.#data, this.#color, this.#seed]) a.setUsage(DynamicDrawUsage);
     geometry.setAttribute('pData', this.#data);
@@ -323,7 +392,7 @@ class ParticleLayer {
     // Hidden while empty: a soft particle asks for a copy of the frame's depth, which nothing should pay for when there is no smoke.
     this.mesh.visible = false;
     this.mesh.frustumCulled = false;
-    this.mesh.renderOrder = kind === 'puff' || kind === 'chip' ? 2 : 3;
+    this.mesh.renderOrder = kind === 'puff' || kind === 'chip' || kind === 'glass' ? 2 : 3;
   }
 
   emit(p: Partial<Particle> & { p: Vector3 }): void {
@@ -350,7 +419,7 @@ class ParticleLayer {
       color: new Color(1, 1, 1),
       sun: 1,
       seed: Math.random(),
-      ambient: this.probes && (this.#kind === 'puff' || this.#kind === 'chip') ? scattered(ambientTint(this.probes.sample([p.p.x, p.p.y, p.p.z]))) : WHITE,
+      ambient: this.probes && (this.#kind === 'puff' || this.#kind === 'chip' || this.#kind === 'glass') ? scattered(ambientTint(this.probes.sample([p.p.x, p.p.y, p.p.z]))) : WHITE,
       ...p,
     });
   }
@@ -375,7 +444,7 @@ class ParticleLayer {
       q.rot += q.spin * dt;
     }
     const streaks = this.#kind === 'spark';
-    const debris = this.#kind === 'chip';
+    const debris = this.#kind === 'chip' || this.#kind === 'glass';
     // Where the eye is this frame: the camera has moved since its world matrix was last made, at the last render.
     if (debris) camera.getWorldPosition(camAt);
     if (streaks) {
@@ -915,6 +984,8 @@ export class Effects {
   readonly #sparks = new ParticleLayer(280, 'spark');
   readonly #dust = new ParticleLayer(260, 'puff');
   readonly #chips = new ParticleLayer(240, 'chip');
+  /** Glittering angular glass shards (pre-warmed via #layers() / showSamples() so first shatter has 0 shader hitch). */
+  readonly #glassShards = new ParticleLayer(180, 'glass', { essential: true });
   /** Muzzle, frag and flash smoke; it parts round the aim point when it drifts within a few metres of the eye (SIGHT_CLEAR). */
   readonly #smoke = new ParticleLayer(150, 'puff', { clearSight: true });
   readonly #blood = new ParticleLayer(60, 'puff');
@@ -999,7 +1070,7 @@ export class Effects {
 
   /** Every particle pool there is. */
   #layers(): ParticleLayer[] {
-    const combat = [this.#sparks, this.#dust, this.#chips, this.#smoke, this.#cloud, this.#blood, this.#flames, this.#rings];
+    const combat = [this.#sparks, this.#dust, this.#chips, this.#glassShards, this.#smoke, this.#cloud, this.#blood, this.#flames, this.#rings];
     return this.#fire && this.#fireSmoke ? [...combat, this.#fire, this.#fireSmoke] : combat;
   }
 
@@ -1254,6 +1325,99 @@ export class Effects {
         color: new Color(color).multiplyScalar(splinters ? 1.15 : 0.7),
       });
     }
+  }
+
+  /**
+   * Shatters a breakable glass pane: directional glittering glass-shard burst biased along `direction`,
+   * plus fine crystalline sparkle dust. Uses the pre-warmed `#glassShards` layer for zero shader hitch.
+   */
+  glassShatter(point: Vec3, normal: Vec3, direction: Vec3): void {
+    const d = new Vector3(direction[0], direction[1], direction[2]);
+    if (d.lengthSq() < 1e-4) d.set(normal[0], normal[1], normal[2]);
+    d.normalize();
+    const p = new Vector3(point[0], point[1], point[2]);
+    const sun = this.#sunlit(p);
+    // Tangent plane across the window opening so shards burst from across the fractured pane, not a single point.
+    const up = Math.abs(d.y) < 0.9 ? new Vector3(0, 1, 0) : new Vector3(1, 0, 0);
+    const right = new Vector3().crossVectors(up, d).normalize();
+    const planeUp = new Vector3().crossVectors(d, right).normalize();
+    for (let i = 0; i < 36; i++) {
+      const rx = (Math.random() - 0.5) * 1.15;
+      const ry = (Math.random() - 0.5) * 0.9;
+      const origin = p.clone().addScaledVector(right, rx).addScaledVector(planeUp, ry);
+      // Most shards blow forward along the impact direction; a third kick back off the frame so both sides read crisply.
+      const sign = i % 3 === 0 ? -0.65 : 1;
+      const speed = 1.6 + Math.random() * 4.2;
+      const v = d
+        .clone()
+        .multiplyScalar(speed * sign)
+        .addScaledVector(right, rx * 2.2 + (Math.random() - 0.5) * 2.0)
+        .addScaledVector(planeUp, ry * 1.8 + 0.8 + Math.random() * 1.9);
+      const cool = 0.84 + Math.random() * 0.16;
+      this.#glassShards.emit({
+        p: origin,
+        v,
+        life: 0.65 + Math.random() * 0.6,
+        size: 0.052 + Math.random() * 0.052,
+        stretch: 1.35 + Math.random() * 1.5,
+        spin: (Math.random() - 0.5) * 34,
+        gravity: 9.8,
+        drag: 0.32,
+        alpha: 0.96,
+        sun,
+        color: new Color(cool * 0.86, cool * 0.96, cool),
+      });
+    }
+    // Fine glittering mist puff at the fracture point.
+    for (let i = 0; i < 4; i++) {
+      this.#dust.emit({
+        p: p.clone().addScaledVector(right, (Math.random() - 0.5) * 0.45).addScaledVector(planeUp, (Math.random() - 0.5) * 0.45),
+        v: d.clone().multiplyScalar(0.8 + Math.random() * 1.1).add(new Vector3((Math.random() - 0.5) * 0.8, 0.25, (Math.random() - 0.5) * 0.8)),
+        life: 0.38 + Math.random() * 0.28,
+        size: 0.14 + Math.random() * 0.08,
+        grow: 0.45,
+        alpha: 0.22,
+        drag: 3.4,
+        sun,
+        color: new Color(0xdceef5),
+      });
+    }
+    for (let i = 0; i < 5; i++) {
+      this.#sparks.emit({
+        p: p.clone(),
+        v: d.clone().multiplyScalar(2.5 + Math.random() * 4.5).add(new Vector3((Math.random() - 0.5) * 3, (Math.random() - 0.5) * 3, (Math.random() - 0.5) * 3)),
+        life: 0.1 + Math.random() * 0.14,
+        size: 0.011 + Math.random() * 0.008,
+        gravity: 6,
+        drag: 1.8,
+        color: new Color(0.92, 0.98, 1),
+      });
+    }
+  }
+
+  /**
+   * Subtle rising barrel heat-smoke wisp after a sustained burst (6+ rapid shots).
+   * Emits into `#smoke` which strictly obeys `SIGHT_CLEAR`, keeping ADS sight picture 100% unobstructed.
+   */
+  barrelHeatWisp(muzzle: Vec3, intensity: number, ads: number): void {
+    const k = Math.min(1, Math.max(0, intensity));
+    if (k <= 0) return;
+    const p = new Vector3(muzzle[0], muzzle[1], muzzle[2]);
+    const sun = this.#sunlit(p);
+    const adsTrim = 1 - 0.38 * Math.min(1, Math.max(0, ads));
+    this.#smoke.emit({
+      p,
+      v: new Vector3((Math.random() - 0.5) * 0.08, 0.36 + Math.random() * 0.22, (Math.random() - 0.5) * 0.08),
+      life: 0.62 + Math.random() * 0.34,
+      size: 0.026 + Math.random() * 0.014,
+      grow: 0.16,
+      spin: (Math.random() - 0.5) * 1.4,
+      alpha: (0.14 + 0.1 * k) * adsTrim,
+      gravity: -0.18,
+      drag: 1.8,
+      sun,
+      color: new Color(0xd6d2c9),
+    });
   }
 
   /**

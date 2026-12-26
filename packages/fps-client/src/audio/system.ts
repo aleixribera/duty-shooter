@@ -16,7 +16,7 @@
  */
 import { Heartbeat, TINNITUS, WORLD_OPEN_HZ, dangerCutoff, dangerLevel } from './danger';
 import { kitFor } from './kit';
-import { DEFAULT_MIX, DUCK, DuckEnvelope, NEAR_MISS_DUCK, VOICE_DUCK_DB, dbToLinear, mergeMix, musicDuck, nearMissDuck, type BusName, type MixLevels } from './mix';
+import { DEFAULT_MIX, DUCK, DuckEnvelope, NEAR_MISS_DUCK, SLOW_MO_AUDIO, VOICE_DUCK_DB, dbToLinear, mergeMix, musicDuck, nearMissDuck, type BusName, type MixLevels } from './mix';
 import { createMusicPlayer, renderStems, type Music, type MusicPlayer, type MusicState } from './music/player';
 import type { MusicScene } from './music/scene';
 import { rememberSampleRate, startPrerender } from './prerender';
@@ -93,6 +93,7 @@ const PROFILES: Record<SoundEventName, Profile> = {
   smokePop: { cap: 4, ref: 4, rolloff: 1.1, send: 0.3, indoorSend: 0.5 },
   flashBang: { cap: 3, ref: 10, rolloff: 0.8, send: 0.9, indoorSend: 0.9 },
   impact: { cap: 16, ref: 4, rolloff: 1, send: 0.25, indoorSend: 0.3 },
+  glassShatter: { cap: 6, ref: 6, rolloff: 0.95, send: 0.32, indoorSend: 0.45, level: 1.1 },
   casing: { cap: 12, ref: 1.5, rolloff: 1.4, send: 0.03, indoorSend: 0.08, level: 0.6 },
   bulletCrack: { cap: 8, ref: 5, rolloff: 1, send: 0.35, indoorSend: 0.3 },
   // Combat feedback hierarchy: body hit < headshot snap < kill confirm < headshot kill, cutting cleanly over gunfire.
@@ -846,6 +847,43 @@ export function createSoundSystem(options?: SoundSystemOptions): SoundSystem {
         if (!warned) {
           warned = true;
           console.warn('[audio] failed to ring', err);
+        }
+      }
+    },
+
+    slowMo(duration = SLOW_MO_AUDIO.duration) {
+      if (!ctx || !graph || !running() || !(duration > 0)) return;
+      const t = ctx.currentTime;
+      const dur = Math.max(0.25, duration);
+      const releaseStart = Math.max(SLOW_MO_AUDIO.attack, dur - SLOW_MO_AUDIO.release);
+      try {
+        // Low-pass swell on the world bus.
+        const freq = graph.blastFilter.frequency;
+        freq.cancelScheduledValues(t);
+        freq.setValueAtTime(Math.max(SLOW_MO_AUDIO.cutoffHz, freq.value), t);
+        freq.exponentialRampToValueAtTime(SLOW_MO_AUDIO.cutoffHz, t + SLOW_MO_AUDIO.attack);
+        freq.setValueAtTime(SLOW_MO_AUDIO.cutoffHz, t + releaseStart);
+        freq.exponentialRampToValueAtTime(WORLD_OPEN_HZ, t + dur);
+        // Subtle bass-drop sub-thump on the local effects bus.
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(86, t);
+        osc.frequency.exponentialRampToValueAtTime(34, t + 0.42);
+        gain.gain.setValueAtTime(0.0001, t);
+        gain.gain.linearRampToValueAtTime(0.26, t + 0.025);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.65);
+        osc.connect(gain).connect(graph.local);
+        osc.start(t);
+        osc.stop(t + 0.68);
+        osc.onended = () => {
+          osc.disconnect();
+          gain.disconnect();
+        };
+      } catch (err) {
+        if (!warned) {
+          warned = true;
+          console.warn('[audio] failed to run slowMo swell', err);
         }
       }
     },

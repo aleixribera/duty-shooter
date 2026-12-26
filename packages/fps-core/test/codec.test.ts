@@ -193,14 +193,18 @@ describe('a real match on the wire', () => {
     expect(PROTOCOL_VERSION).toBeGreaterThanOrEqual(35);
   });
 
-  it('round-trips killstreak events, wallbang/oneShot hit flags, and all 7 new medals', () => {
+  it('round-trips killstreak events, wallbang/oneShot hit flags, glassBreak, brokenGlass, and all 7 new medals', () => {
     const sample = {
       killstreak: { type: 'killstreak', player: 'p1', playerName: 'Ace', team: 1, kind: 'uav', duration: 15 },
       hit: { type: 'hit', shooter: 'p1', victim: 'p2', zone: 'head', damage: 120, distance: 4.2, point: [1, 1.5, 2], killed: true, cause: 'bullet', weapon: 'm4a1', pellets: 1, penetrated: true, oneShot: true },
+      glassBreak: { type: 'glassBreak', glass: 'glass-0', point: [1, 1.5, -5], normal: [0, 0, 1], direction: [0, 0, -1], by: 'p1', cause: 'bullet' },
       medals: ['wallbang', 'pointBlank', 'oneShot', 'buzzkill', 'avenger', 'comeback', 'survivor'],
       hasteUntil: 42.5,
     };
     const packed = packValue(sample);
     expect(unpackValue(packed)).toEqual(sample);
+    const decoded = decodeSnapshot(encodeSnapshot(snap({ brokenGlass: ['glass-0', 'glass-3'] })));
+    expect(decoded.brokenGlass).toEqual(['glass-0', 'glass-3']);
+    expect(PROTOCOL_VERSION).toBeGreaterThanOrEqual(36);
   });
 });

@@ -1,7 +1,7 @@
 import { boltCloseVoice, boltOpenVoice, coverOpenVoice, coverShutVoice, cylinderLoadVoice, cylinderOpenVoice, cylinderShutVoice, explosionVoice, flashBangVoice, grenadeBounceVoice, grenadePinVoice, grenadeThrowVoice, pumpRackVoice, shellInsertVoice, smokePopVoice } from './arsenal';
 import { crouchVoice, footstepVoice, jumpVoice, landVoice, mantleVoice, proneVoice, slideVoice } from './foley';
 import { gunshotVoice } from './gunshot';
-import { bulletCrackVoice, casingVoice, impactVoice } from './impacts';
+import { bulletCrackVoice, casingVoice, glassShatterVoice, impactVoice } from './impacts';
 import { nukeBlastVoice, nukeSirenVoice } from './nuke';
 import { alpineWindVoice, birdsVoice, couplingsVoice, creakVoice, harborGullsVoice, hornVoice, humVoice, jungleCanopyVoice, radioVoice, windVoice } from './ambience';
 import { chargeArmedVoice, chargeBeepVoice, chargeDisarmedVoice, chargeKeyVoice, chargeToolVoice } from './charge';
@@ -67,6 +67,7 @@ export function createDefaultVoices(): Record<SoundEventName, Voice & VoiceExtra
     smokePop: smokePopVoice(),
     flashBang: flashBangVoice(),
     impact: impactVoice(),
+    glassShatter: glassShatterVoice(),
     casing: casingVoice(),
     bulletCrack: bulletCrackVoice(),
     hitMarker: hitMarkerVoice(),

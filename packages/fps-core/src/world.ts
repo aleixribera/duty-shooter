@@ -167,10 +167,42 @@ export interface World {
   readonly concealment: Concealment | null;
   /** Spots that give away whoever runs past (birds, sheet metal, gravel), for a map that has them. */
   readonly traps: readonly SoundTrap[];
-  /** Solids that come and go in a match (a landed Supply Drop, a Beacon): they follow the map's own in `solids` while they stand. */
+  /** Props among the map's solids. */
   readonly props: WorldProps;
+  /** Breakable glass window panes in the world: shattering one clears its collision and bullet obstruction until reset. */
+  readonly glass: WorldGlass;
   /** Smoke standing in the world now (ticket 20): it hides a body from a bot as soft cover does, and stops no bullet. The simulation keeps it; a world built by hand may have none. */
   readonly smoke?: SmokeField;
+}
+
+/** Breakable glass panes in a {@link World}, with deterministic IDs (`glass-0`, `glass-1`, ...). */
+export interface WorldGlass {
+  /** Solid index → deterministic glass pane ID. */
+  readonly ids: ReadonlyMap<number, string>;
+  /** Deterministic glass pane ID → solid index. */
+  readonly indexOf: ReadonlyMap<string, number>;
+  /** Currently shattered glass pane IDs, in the order they broke (or as synced). */
+  readonly broken: readonly string[];
+  /** True when the solid at `index` is a shattered glass pane. */
+  isBroken(index: number): boolean;
+  /** Shatters a breakable glass pane by solid index or ID. Returns true if it was intact and broke now. */
+  break(idOrIndex: string | number): boolean;
+  /** Replaces the shattered set (for late-join snapshot sync / client prediction / round reset). */
+  setBroken(ids: readonly string[]): void;
+  /** Restores every breakable glass pane intact (new round / match). */
+  reset(): void;
+}
+
+/**
+ * True when `solid` is a thin breakable glass window pane (excludes small thick glass objects such as power-pole insulators).
+ */
+export function isBreakableGlassSolid(solid: Solid): boolean {
+  if (solid.material !== 'glass' || solid.prop !== null || solid.blocks === 'players') return false;
+  const dx = solid.orientation ? solid.orientation.half[0] * 2 : solid.max[0] - solid.min[0];
+  const dy = solid.orientation ? solid.orientation.half[1] * 2 : solid.max[1] - solid.min[1];
+  const dz = solid.orientation ? solid.orientation.half[2] * 2 : solid.max[2] - solid.min[2];
+  const [thin, mid, wide] = [dx, dy, dz].sort((a, b) => a - b) as [number, number, number];
+  return thin <= 0.14 && mid >= 0.35 && wide >= 0.35;
 }
 
 /** How many props a world holds at once: a Battle Royale's Beacons and its crates, with room to spare. */
@@ -216,9 +248,58 @@ export function createWorld(solids: readonly Solid[], options: WorldOptions = {}
   const list = [...solids];
   const fixed = list.length;
   const indexed = options.spatialIndex ?? true;
+  const disabled = new Uint8Array(fixed + PROP_SLOTS);
+  const glassIds = new Map<number, string>();
+  const glassIndexOf = new Map<string, number>();
+  let nextGlass = 0;
+  for (let i = 0; i < fixed; i++) {
+    if (!isBreakableGlassSolid(list[i]!)) continue;
+    const id = `glass-${nextGlass++}`;
+    glassIds.set(i, id);
+    glassIndexOf.set(id, i);
+  }
+  const brokenOrder: string[] = [];
+  const brokenSet = new Set<string>();
+  const glass: WorldGlass = {
+    ids: glassIds,
+    indexOf: glassIndexOf,
+    get broken() {
+      return brokenOrder;
+    },
+    isBroken(index) {
+      return index >= 0 && index < disabled.length && disabled[index] === 1;
+    },
+    break(idOrIndex) {
+      const index = typeof idOrIndex === 'number' ? idOrIndex : glassIndexOf.get(idOrIndex);
+      if (index === undefined) return false;
+      const id = glassIds.get(index);
+      if (!id || brokenSet.has(id)) return false;
+      brokenSet.add(id);
+      brokenOrder.push(id);
+      disabled[index] = 1;
+      return true;
+    },
+    setBroken(ids) {
+      disabled.fill(0);
+      brokenSet.clear();
+      brokenOrder.length = 0;
+      for (const id of ids) {
+        const index = glassIndexOf.get(id);
+        if (index === undefined || brokenSet.has(id)) continue;
+        brokenSet.add(id);
+        brokenOrder.push(id);
+        disabled[index] = 1;
+      }
+    },
+    reset() {
+      disabled.fill(0);
+      brokenSet.clear();
+      brokenOrder.length = 0;
+    },
+  };
   const members = (keep: (s: Solid) => boolean) => list.flatMap((s, i) => (keep(s) ? [i] : []));
-  const movement = new SolidIndex(list, members((s) => s.blocks !== 'bullets'), indexed ? CELL_SIZE : null, fixed + PROP_SLOTS);
-  const bullets = new SolidIndex(list, members((s) => s.blocks !== 'players'), indexed ? CELL_SIZE : null, fixed + PROP_SLOTS);
+  const movement = new SolidIndex(list, members((s) => s.blocks !== 'bullets'), indexed ? CELL_SIZE : null, fixed + PROP_SLOTS, disabled);
+  const bullets = new SolidIndex(list, members((s) => s.blocks !== 'players'), indexed ? CELL_SIZE : null, fixed + PROP_SLOTS, disabled);
   let current: readonly Solid[] = [];
   const props: WorldProps = {
     fixed,
@@ -243,6 +324,7 @@ export function createWorld(solids: readonly Solid[], options: WorldOptions = {}
     concealment: options.concealment ?? null,
     traps: options.traps ?? [],
     props,
+    glass,
     smoke: new SmokeField(),
   };
 }

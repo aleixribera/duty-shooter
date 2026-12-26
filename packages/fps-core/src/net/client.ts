@@ -381,6 +381,11 @@ export class GameClient {
     return this.#latest?.popped ?? [];
   }
 
+  /** Ids of breakable glass panes shattered this round/match, per the newest snapshot. */
+  get brokenGlass(): readonly string[] {
+    return this.#latest?.brokenGlass ?? [];
+  }
+
   /** The newest authoritative snapshot. */
   get snapshot(): Snapshot | null {
     return this.#latest;
@@ -502,6 +507,7 @@ export class GameClient {
         if (!this.#latest || snap.tick > this.#latest.tick || this.#resync) {
           this.#latest = snap;
           this.#resync = false;
+          if (snap.brokenGlass) this.#local.world.glass.setBroken(snap.brokenGlass);
           if (snap.self && snap.self.life !== this.#life) {
             this.#life = snap.self.life;
             // The usercmd angles, not the view: the server keeps the recoil on top, so a seat taken back after a drop keeps its view.
@@ -721,6 +727,8 @@ function isOwnCosmetic(event: SimEvent | ModeEvent, id: PlayerId | null): boolea
     case 'impact':
     case 'prop':
       return event.shooter === id;
+    case 'glassBreak':
+      return event.by === id && event.cause !== 'grenade';
     case 'reload':
     case 'switch':
     case 'grenade':

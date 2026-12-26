@@ -71,6 +71,8 @@ export interface GameDriver {
   readonly pings: Readonly<Record<string, number>>;
   /** Props the server says were shot this match, or null offline (the page's own events are the truth there). */
   readonly popped: readonly string[] | null;
+  /** Breakable glass panes shattered this round/match, or null offline. */
+  readonly brokenGlass?: readonly string[] | null;
   /** Mode, phase, clock, team scores and vote; null offline. */
   readonly match: MatchStatus | null;
   /** The server's simulation time (s) now, to count down to `match.phaseEnds`. */
@@ -134,6 +136,9 @@ export class OfflineDriver implements GameDriver {
   readonly scores: readonly Score[] = [];
   readonly pings = {};
   readonly popped = null;
+  get brokenGlass(): readonly string[] {
+    return this.#sim.world.glass.broken;
+  }
   readonly match = null;
   readonly status = 'playing';
   readonly #sim: Simulation;
@@ -321,6 +326,10 @@ export class OnlineDriver implements GameDriver {
 
   get popped(): readonly string[] {
     return this.#client.popped;
+  }
+
+  get brokenGlass(): readonly string[] {
+    return this.#client.brokenGlass;
   }
 
   get match(): MatchStatus | null {

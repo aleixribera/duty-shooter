@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { HEARTBEAT_FULL, Heartbeat, LOW_HEALTH, TINNITUS, WORLD_OPEN_HZ, dangerCutoff, dangerLevel, heartbeatGap, heartbeatLevel, tinnitusStrength } from '../src/audio/danger';
 import { explosionVoice } from '../src/audio/arsenal';
-import { DEFAULT_MIX, DUCK, DuckEnvelope, VOICE_DUCK_DB, busGain, dbToLinear, mergeMix, musicDuck, nearMissDuck, speechSeconds, speechVolume } from '../src/audio/mix';
+import { DEFAULT_MIX, DUCK, DuckEnvelope, SLOW_MO_AUDIO, VOICE_DUCK_DB, busGain, dbToLinear, mergeMix, musicDuck, nearMissDuck, slowMoCutoff, speechSeconds, speechVolume } from '../src/audio/mix';
 import { BAR, FINAL_TEN, LAST_MINUTE, LOOP, MUSIC_SCENES, MenuArranger, MusicDirector, RISER_SECONDS, countdownAct, geigerTicks, matchScene, planScene, tension, type MatchMoment } from '../src/audio/music/scene';
 import { BED_SECONDS, LOOPED, STEMS, renderStem } from '../src/audio/music/score';
 import { SIREN_BLAST_SECONDS, SIREN_FALL_SECONDS, SIREN_HOLD_SECONDS, SIREN_OVERLAP, SIREN_RISE_SECONDS, sirenBlast } from '../src/audio/countdown';
@@ -129,6 +129,11 @@ describe('the mix', () => {
     expect(grazing.depth).toBeGreaterThan(mid.depth);
     expect(grazing.depth).toBeLessThanOrEqual(5);
     expect(grazing.hold).toBeLessThanOrEqual(0.1);
+    // Glass shatter routes to effects bus and final-kill slow-mo sweeps low-pass down and back open.
+    expect(busOf('glassShatter')).toBe('effects');
+    expect(slowMoCutoff(0)).toBe(SLOW_MO_AUDIO.openHz);
+    expect(slowMoCutoff(0.5)).toBeCloseTo(SLOW_MO_AUDIO.cutoffHz, 1);
+    expect(slowMoCutoff(SLOW_MO_AUDIO.duration)).toBe(SLOW_MO_AUDIO.openHz);
   });
 });
 

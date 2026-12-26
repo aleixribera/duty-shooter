@@ -90,6 +90,26 @@ export function nearMissDuck(intensity: number): { readonly depth: number; reado
   };
 }
 
+/** Final-kill / round-win slow-mo audio swell parameters (duration in s, low-pass cutoff in Hz). */
+export const SLOW_MO_AUDIO = { duration: 1.8, cutoffHz: 420, openHz: 20000, attack: 0.08, release: 0.35 } as const;
+
+/**
+ * Low-pass cutoff (Hz) at `elapsed` seconds into a final-kill slow-mo climax: drops swiftly to
+ * `SLOW_MO_AUDIO.cutoffHz` for a weighty bass-drop swell, then opens back up to `openHz` by `duration`.
+ */
+export function slowMoCutoff(elapsed: number, duration: number = SLOW_MO_AUDIO.duration): number {
+  if (!Number.isFinite(elapsed) || elapsed < 0 || elapsed >= duration || duration <= 0) return SLOW_MO_AUDIO.openHz;
+  const { cutoffHz, openHz, attack, release } = SLOW_MO_AUDIO;
+  if (elapsed < attack) {
+    const t = elapsed / attack;
+    return openHz * Math.pow(cutoffHz / openHz, t);
+  }
+  const releaseStart = Math.max(attack, duration - release);
+  if (elapsed <= releaseStart) return cutoffHz;
+  const t = Math.min(1, (elapsed - releaseStart) / Math.max(0.01, duration - releaseStart));
+  return cutoffHz * Math.pow(openHz / cutoffHz, t * t);
+}
+
 /** About how long (s) a line takes to say, for holding the duck under it. */
 export function speechSeconds(line: string): number {
   const words = line.trim().split(/\s+/).filter(Boolean).length;
