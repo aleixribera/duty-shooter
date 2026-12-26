@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { HEARTBEAT_FULL, Heartbeat, LOW_HEALTH, WORLD_OPEN_HZ, dangerCutoff, dangerLevel, heartbeatGap, heartbeatLevel, tinnitusStrength } from '../src/audio/danger';
-import { DEFAULT_MIX, DUCK, DuckEnvelope, VOICE_DUCK_DB, busGain, dbToLinear, mergeMix, musicDuck, speechSeconds, speechVolume } from '../src/audio/mix';
+import { DEFAULT_MIX, DUCK, DuckEnvelope, VOICE_DUCK_DB, busGain, dbToLinear, mergeMix, musicDuck, nearMissDuck, speechSeconds, speechVolume } from '../src/audio/mix';
 import { BAR, FINAL_TEN, LAST_MINUTE, LOOP, MUSIC_SCENES, MenuArranger, MusicDirector, RISER_SECONDS, countdownAct, geigerTicks, matchScene, planScene, tension, type MatchMoment } from '../src/audio/music/scene';
 import { BED_SECONDS, LOOPED, STEMS, renderStem } from '../src/audio/music/score';
 import { SIREN_BLAST_SECONDS, SIREN_FALL_SECONDS, SIREN_HOLD_SECONDS, SIREN_OVERLAP, SIREN_RISE_SECONDS, sirenBlast } from '../src/audio/countdown';
 import { createRng } from '../src/audio/dsp';
-import { busOf, distanceGain, softClipCurve } from '../src/audio/system';
+import { busOf, distanceGain, mixLevel, reverbSend, softClipCurve } from '../src/audio/system';
+import { slideVoice } from '../src/audio/foley';
 import { GUN_GAME_LADDER_LENGTH } from '@duty-shooter/fps-core';
 import {
   chargeDropVoice,
@@ -14,6 +15,7 @@ import {
   gunLevelFinalVoice,
   gunLevelUpVoice,
   headshotKillVoice,
+  headshotMarkerVoice,
   hitMarkerVoice,
   killLeaderVoice,
   killMarkerVoice,
@@ -105,6 +107,23 @@ describe('the mix', () => {
     expect(speechSeconds('Ring closing')).toBeLessThan(1.6);
     expect(speechSeconds('10 squads left')).toBeGreaterThan(speechSeconds('Ring closing'));
     expect(speechSeconds('')).toBeLessThan(0.5);
+  });
+
+  it('orders hit/headshot/kill combat markers above body hits, gives gunfire fuller reverb send, and ducks briefly on close near-misses', () => {
+    // Hitmarker hierarchy: body hit < headshot snap < kill confirm < headshot kill.
+    expect(mixLevel('hitMarker')).toBeLessThan(mixLevel('headshotMarker'));
+    expect(mixLevel('headshotMarker')).toBeLessThan(mixLevel('killMarker'));
+    expect(mixLevel('killMarker')).toBeLessThan(mixLevel('headshotKill'));
+    // Richer indoor/outdoor acoustic weight on gunfire.
+    expect(reverbSend('gunshot', 'outdoor', null)).toBeGreaterThanOrEqual(0.07);
+    expect(reverbSend('gunshot', 'indoor', null)).toBeGreaterThan(reverbSend('gunshot', 'outdoor', null));
+    // Close supersonic near-misses trigger a brief, subtle suppression duck; distant ones do not.
+    expect(nearMissDuck(0.2)).toBeNull();
+    const grazing = nearMissDuck(0.95)!;
+    const mid = nearMissDuck(0.5)!;
+    expect(grazing.depth).toBeGreaterThan(mid.depth);
+    expect(grazing.depth).toBeLessThanOrEqual(5);
+    expect(grazing.hold).toBeLessThanOrEqual(0.1);
   });
 });
 
@@ -601,6 +620,7 @@ describe('hit, kill, and multi-kill UI feedback voices', () => {
     };
     for (const [voice, event] of [
       [hitMarkerVoice(), 'hitMarker'],
+      [headshotMarkerVoice(), 'headshotMarker'],
       [killMarkerVoice(), 'killMarker'],
       [headshotKillVoice(), 'headshotKill'],
     ] as const) {
@@ -609,6 +629,18 @@ describe('hit, kill, and multi-kill UI feedback voices', () => {
       expect(peak, event).toBeGreaterThan(0.05);
       expect(peak, event).toBeLessThanOrEqual(1);
     }
+    // Velocity-scaled slide foley: fast slides carry more energy than slow slides without clipping.
+    const slide = slideVoice();
+    const slowSlide = hear(slide, 'slide', { local: true, intensity: 0.2 }, null);
+    const fastSlide = hear(slide, 'slide', { local: true, intensity: 1 }, null);
+    expect(peakOf(fastSlide)).toBeLessThanOrEqual(1);
+    expect(peakOf(slowSlide)).toBeGreaterThan(0.05);
+    const rms = (buf: Float32Array) => {
+      let sum = 0;
+      for (const v of buf) sum += v * v;
+      return Math.sqrt(sum / buf.length);
+    };
+    expect(rms(fastSlide)).toBeGreaterThan(rms(slowSlide));
     const multi = multiKillVoice();
     const doubleBuf = hear(multi, 'multiKill', { intensity: 0.3 }, null);
     const tripleBuf = hear(multi, 'multiKill', { intensity: 0.65 }, null);

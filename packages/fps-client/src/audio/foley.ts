@@ -268,35 +268,47 @@ export function slideVoice(): Voice & VoiceExtras {
   return synthVoice({
     id: 'slide',
     variants: 3,
-    keys: ['slide'],
-    key: () => 'slide',
-    render(_key, rng, sr) {
-      const dur = 0.65;
+    keys: ['slow', 'fast'],
+    key: (p) => (unit(p.intensity, 0.7) >= 0.55 ? 'fast' : 'slow'),
+    render(key, rng, sr) {
+      const fast = key === 'fast';
+      const dur = fast ? 0.68 : 0.56;
       const dst = buffer(sr, dur + 0.1);
       // Friction swoosh: band sweeps down as the slide slows.
       const n = white(sr, dur, rng);
-      bp(n, sr, (t) => 900 + 1700 * Math.exp(-t / 0.25), 0.6);
+      bp(n, sr, (t) => (fast ? 950 + 1950 * Math.exp(-t / 0.26) : 800 + 1400 * Math.exp(-t / 0.22)), 0.6);
       const wob = wobble(rng, dur, 0.01, 0.35);
-      shape(n, sr, (t) => (t < 0.04 ? t / 0.04 : Math.max(0, 1 - ((t - 0.04) / (dur - 0.04)) ** 1.6)) * wob(t));
+      shape(n, sr, (t) => (t < 0.035 ? t / 0.035 : Math.max(0, 1 - ((t - 0.035) / (dur - 0.035)) ** 1.6)) * wob(t));
       normalize(n, 1);
       mix(dst, n, sr, 0, 1);
-      // Ground grit, thinning out.
-      const g = crackle(sr, dur, rng, 1800, (t) => Math.max(0, 1 - t / dur));
-      lp(g, sr, 4000);
+      // Velocity-scaled wind-rush across the ears: brighter and fuller on a fast sprint-slide.
+      const wind = white(sr, dur, rng);
+      bp(wind, sr, (t) => (fast ? 650 + 1750 * Math.exp(-t / 0.2) : 500 + 1000 * Math.exp(-t / 0.18)), 0.5);
+      shape(wind, sr, (t) => (t < 0.05 ? t / 0.05 : Math.exp(-(t - 0.05) / (fast ? 0.22 : 0.16))));
+      normalize(wind, 1);
+      mix(dst, wind, sr, 0, fast ? 0.62 : 0.28);
+      // Ground grit, denser and crisper at high speed, thinning out as momentum bleeds off.
+      const g = crackle(sr, dur, rng, fast ? 2600 : 1500, (t) => Math.max(0, 1 - t / dur));
+      lp(g, sr, fast ? 4800 : 3600);
       hp(g, sr, 700);
       normalize(g, 1);
-      mix(dst, g, sr, 0, 0.35);
-      // Body rumble and the initial drop.
-      noiseBurst(dst, sr, rng, { at: 0, attack: 0.03, tau: 0.25, gain: 0.35, mode: 'lowpass', freq: 200, steep: true, length: dur });
-      thud(dst, sr, rng, 0, { freq: 220, gain: 0.5, tau: 0.025 });
-      rattle(dst, sr, rng, 0.005, 0.15, 4, 0.25);
-      cloth(dst, sr, rng, 0, 0.3, 0.4, 1600);
+      mix(dst, g, sr, 0, fast ? 0.48 : 0.28);
+      // Body rumble and the initial knee-drop.
+      noiseBurst(dst, sr, rng, { at: 0, attack: 0.025, tau: 0.25, gain: fast ? 0.42 : 0.3, mode: 'lowpass', freq: 210, steep: true, length: dur });
+      thud(dst, sr, rng, 0, { freq: fast ? 200 : 230, gain: fast ? 0.6 : 0.42, tau: 0.028 });
+      rattle(dst, sr, rng, 0.005, 0.16, fast ? 5 : 3, fast ? 0.3 : 0.2);
+      cloth(dst, sr, rng, 0, 0.32, fast ? 0.48 : 0.35, 1650);
       return [finish(dst, sr)];
     },
-    gain: (p) => (p.local === true || p.position === undefined ? 0.3 : 0.65),
+    gain(p) {
+      const i = unit(p.intensity, 0.7);
+      const base = p.local === true || p.position === undefined ? 0.32 : 0.65;
+      return base * (0.65 + 0.55 * i);
+    },
+    rate: (p) => 0.92 + 0.18 * unit(p.intensity, 0.7),
     rateJitter: 0.04,
     gainJitterDb: 1,
-    duration: 0.75,
+    duration: 0.78,
   });
 }
 

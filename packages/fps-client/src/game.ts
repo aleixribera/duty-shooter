@@ -66,7 +66,7 @@ import { ChargeSounds } from './charge-sounds';
 import { DETONATION, Nuke, nukeFrame, sinceMatchEnd, victoryTime } from './nuke';
 import { TrainSounds } from './train';
 import { Ambience, environmentAt, muffled } from './map-sound';
-import { GamePipeline } from './pipeline';
+import { GamePipeline, hasHeatShimmer } from './pipeline';
 import { STEP_LENGTH } from './motion';
 import { useColourVision } from './team-colours';
 import { hudScaleFor } from './tv';
@@ -487,7 +487,9 @@ export class Game {
     this.#supplyDrops = island ? new SupplyDropView(this.#worldView.scene) : null;
     this.#rebootView = island ? new RebootView(this.#worldView.scene) : null;
     this.#islandBounds = options.content.places && options.content.terrain ? terrainBounds(options.content.terrain) : null;
-    this.#pipeline = new GamePipeline(options.renderer, this.#worldView.scene, this.#camera.camera, this.#viewmodel.scene, this.#viewmodel.camera);
+    this.#pipeline = new GamePipeline(options.renderer, this.#worldView.scene, this.#camera.camera, this.#viewmodel.scene, this.#viewmodel.camera, {
+      heatShimmer: hasHeatShimmer(options.content.lighting),
+    });
     this.#nuke = this.#nukeAt ? new Nuke(this.#worldView.scene, this.#nukeAt.groundZero) : null;
     this.input = new InputController(options.canvas, options.settings);
     this.hud = new Hud(document.body);
@@ -2287,7 +2289,9 @@ export class Game {
       this.#rumble(landRumble(self.landing.fallHeight));
     }
     if (before.movement !== 'airborne' && self.movement === 'airborne' && self.velocity[1] > 1) this.#play('jump', local);
-    if (before.movement !== 'slide' && self.movement === 'slide') this.#play('slide', { ...local, material: this.#materialUnder(self.position) });
+    if (before.movement !== 'slide' && self.movement === 'slide') {
+      this.#play('slide', { ...local, material: this.#materialUnder(self.position), intensity: Math.min(1, Math.hypot(self.velocity[0], self.velocity[2]) / 9) });
+    }
     if (before.movement !== 'mantle' && self.movement === 'mantle') this.#play('mantle', local);
     if (before.stance !== self.stance && self.stance === 'prone') this.#play('prone', local);
     if (before.stance === 'stand' && self.stance === 'crouch' && self.movement !== 'slide') this.#play('crouch', local);
@@ -2351,7 +2355,9 @@ export class Game {
       this.#play('land', { ...at, material: this.#materialUnder(p.position), intensity: Math.min(1, fall / 6) });
     }
     if (before.movement !== 'airborne' && p.movement === 'airborne' && p.velocity[1] > 1) this.#play('jump', at);
-    if (before.movement !== 'slide' && p.movement === 'slide') this.#play('slide', { ...at, material: this.#materialUnder(p.position) });
+    if (before.movement !== 'slide' && p.movement === 'slide') {
+      this.#play('slide', { ...at, material: this.#materialUnder(p.position), intensity: Math.min(1, Math.hypot(p.velocity[0], p.velocity[2]) / 9) });
+    }
     if (before.movement !== 'mantle' && p.movement === 'mantle') this.#play('mantle', at);
     const w = p.weapon;
     const pw = before.weapon;
@@ -2660,7 +2666,15 @@ export class Game {
     if (along < 8) return;
     const closest: Vec3 = [origin[0] + direction[0] * along, origin[1] + direction[1] * along, origin[2] + direction[2] * along];
     const miss = Math.hypot(closest[0] - eye[0], closest[1] - eye[1], closest[2] - eye[2]);
-    if (miss < CRACK_MISS) this.#play('bulletCrack', { position: closest, intensity: 1 - miss / CRACK_MISS, when: along / moddedRow(weapon ?? 'm4a1', device ? { muzzle: device } : undefined).handling.muzzleVelocity.value });
+    if (miss < CRACK_MISS) {
+      const intensity = 1 - miss / CRACK_MISS;
+      this.#play('bulletCrack', { position: closest, intensity, when: along / moddedRow(weapon ?? 'm4a1', device ? { muzzle: device } : undefined).handling.muzzleVelocity.value });
+      // Side of the player's view (+1 right, -1 left) for subtle visual near-miss micro-flinch.
+      const rightX = Math.cos(self.yaw);
+      const rightZ = -Math.sin(self.yaw);
+      const side = (closest[0] - eye[0]) * rightX + (closest[2] - eye[2]) * rightZ >= 0 ? 1 : -1;
+      this.#camera.nearMiss(intensity, side);
+    }
   }
 
   /**

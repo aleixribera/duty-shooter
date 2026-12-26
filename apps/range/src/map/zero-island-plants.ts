@@ -287,17 +287,17 @@ class Kinds {
   }
 }
 
-/** Rocks under 6 m are left out past 240 m, as the surfaces' far blocks leave out their solids (ticket 10). */
+/** Rocks under 6 m are left out past 180 m, as the surfaces' far blocks leave out their solids (ticket 10). */
 const SMALL_ROCK = 6;
-const FAR_SMALL = 240;
-/** Large rocks and tree crowns past these ranges are sub-pixel in distance haze; alpine pines stay visible across the skyline. */
-const FAR_ROCK = 580;
+const FAR_SMALL = 180;
+/** Large rocks and valley broadleaf crowns past these ranges sit deep in aerial haze; alpine pines stay visible across the skyline. */
+const FAR_ROCK = 420;
 const FAR_PINE_CROWN = 1000;
-const FAR_BROADLEAF_CROWN = 650;
+const FAR_BROADLEAF_CROWN = 460;
 /** A trunk past this is under a pixel wide, and its crown stands over it. */
-const FAR_TRUNK = 240;
+const FAR_TRUNK = 180;
 
-const rockKind = (asset: string, small: boolean, layer: string): Omit<PlantKind, 'instances'> => ({ asset, lod: `${asset}-lod`, near: 24, far: small ? FAR_SMALL : FAR_ROCK, thin: false, sway: 0, layer });
+const rockKind = (asset: string, small: boolean, layer: string): Omit<PlantKind, 'instances'> => ({ asset, lod: `${asset}-lod`, near: 18, far: small ? FAR_SMALL : FAR_ROCK, thin: false, sway: 0, layer });
 
 /**
  * The ground photo layer a rock wears (ticket 78), by the Region it stands in:
@@ -311,9 +311,9 @@ function rockLayer(asset: string, region: RegionId): string {
 }
 const KIND = {
   'pine-trunk': { asset: 'pine-trunk', lod: 'pine-trunk-lod', near: 20, far: FAR_TRUNK, thin: false, sway: 0 },
-  'pine-crown': { asset: 'pine-crown', lod: 'pine-crown-lod', near: 26, far: FAR_PINE_CROWN, thin: false, sway: 0.002 },
+  'pine-crown': { asset: 'pine-crown', lod: 'pine-crown-lod', near: 22, far: FAR_PINE_CROWN, thin: false, sway: 0.002 },
   'broadleaf-trunk': { asset: 'broadleaf-trunk', lod: 'broadleaf-trunk-lod', near: 20, far: FAR_TRUNK, thin: false, sway: 0 },
-  'broadleaf-crown': { asset: 'broadleaf-crown', lod: 'broadleaf-crown-lod', near: 26, far: FAR_BROADLEAF_CROWN, thin: false, sway: 0.002 },
+  'broadleaf-crown': { asset: 'broadleaf-crown', lod: 'broadleaf-crown-lod', near: 20, far: FAR_BROADLEAF_CROWN, thin: false, sway: 0.002 },
   'bush-leafy': { asset: 'bush-leafy', lod: 'bush-leafy-lod', near: 16, far: 160, thin: false, sway: 0.03 },
   'bush-dry': { asset: 'bush-dry', lod: 'bush-dry-lod', near: 16, far: 160, thin: false, sway: 0.03 },
   juniper: { asset: 'juniper', lod: 'juniper-lod', near: 16, far: 160, thin: false, sway: 0.02 },

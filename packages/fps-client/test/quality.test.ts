@@ -1,11 +1,20 @@
 import { describe, expect, it } from 'vitest';
+import { hasHeatShimmer } from '../src/pipeline';
 import { FramePacer, PICTURE, RefreshEstimator, FrameCap, keeps, shareOf } from '../src/quality';
+import { LIGHTING } from '../src/surfaces/lighting';
 
 describe('the picture', () => {
   // Ticket 35: one look on every machine. Nothing in it is thinned: no tier, no scale, no share of the grass.
   it('draws everything there is, every time', () => {
-    expect(PICTURE).toMatchObject({ shadowMapSize: 2048, shadowDistance: 45, aoSamples: 8, particles: 1, scatterDensity: 1, scatterDistance: 1 });
+    expect(PICTURE).toMatchObject({ shadowMapSize: 2048, shadowDistance: 45, aoSamples: 4, particles: 1, scatterDensity: 1, scatterDistance: 1 });
     for (let i = 0; i < 100; i++) expect(keeps(i, PICTURE.scatterDensity)).toBe(true);
+  });
+
+  it('enables desert heat shimmer only on desert-lit maps and skips it elsewhere', () => {
+    expect(hasHeatShimmer(LIGHTING)).toBe(true);
+    expect(hasHeatShimmer({ heatShimmer: false })).toBe(false);
+    expect(hasHeatShimmer({})).toBe(false);
+    expect(hasHeatShimmer(null)).toBe(false);
   });
 
   it('keep at least one of anything there was any of', () => {

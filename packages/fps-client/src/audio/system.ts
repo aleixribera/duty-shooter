@@ -16,7 +16,7 @@
  */
 import { Heartbeat, TINNITUS, WORLD_OPEN_HZ, dangerCutoff, dangerLevel } from './danger';
 import { kitFor } from './kit';
-import { DEFAULT_MIX, DUCK, DuckEnvelope, VOICE_DUCK_DB, dbToLinear, mergeMix, musicDuck, type BusName, type MixLevels } from './mix';
+import { DEFAULT_MIX, DUCK, DuckEnvelope, NEAR_MISS_DUCK, VOICE_DUCK_DB, dbToLinear, mergeMix, musicDuck, nearMissDuck, type BusName, type MixLevels } from './mix';
 import { createMusicPlayer, renderStems, type Music, type MusicPlayer, type MusicState } from './music/player';
 import type { MusicScene } from './music/scene';
 import { rememberSampleRate, startPrerender } from './prerender';
@@ -55,8 +55,8 @@ const ui: Profile = { cap: 4, ref: 1, rolloff: 1, send: 0, indoorSend: 0, ui: tr
  * about 15 m); hit and kill markers; reload and handling; ambience.
  */
 const PROFILES: Record<SoundEventName, Profile> = {
-  // A gun's tail is its own, baked per weapon and per place (gunshot.ts): the shared reverb only adds a faint bloom.
-  gunshot: { cap: 16, ref: 6, rolloff: 1, send: 0.03, indoorSend: 0.05 },
+  // A gun's tail is its own, baked per weapon and per place (gunshot.ts): the shared reverb adds fuller indoor/outdoor acoustic weight and slapback.
+  gunshot: { cap: 16, ref: 6, rolloff: 1, send: 0.08, indoorSend: 0.14 },
   dryFire: { ...handling, cap: 3 },
   footstep: { cap: 16, ref: 2.5, rolloff: 1.2, send: 0.04, indoorSend: 0.12 },
   jump: body,
@@ -94,10 +94,11 @@ const PROFILES: Record<SoundEventName, Profile> = {
   impact: { cap: 16, ref: 4, rolloff: 1, send: 0.25, indoorSend: 0.3 },
   casing: { cap: 12, ref: 1.5, rolloff: 1.4, send: 0.03, indoorSend: 0.08, level: 0.6 },
   bulletCrack: { cap: 8, ref: 5, rolloff: 1, send: 0.35, indoorSend: 0.3 },
-  hitMarker: { ...ui, level: 1.75 },
-  killMarker: { ...ui, level: 1.15 },
-  headshotMarker: { ...ui, cap: 3, level: 0.72 },
-  headshotKill: { ...ui, cap: 3, level: 0.95 },
+  // Combat feedback hierarchy: body hit < headshot snap < kill confirm < headshot kill, cutting cleanly over gunfire.
+  hitMarker: { ...ui, level: 1.05 },
+  killMarker: { ...ui, level: 1.45 },
+  headshotMarker: { ...ui, cap: 3, level: 1.35 },
+  headshotKill: { ...ui, cap: 3, level: 1.65 },
   multiKill: { ...ui, cap: 2, level: 0.95 },
   gunLevelUp: { ...ui, cap: 2, level: 0.95 },
   gunLevelFinal: { ...ui, cap: 2, level: 1 },
@@ -226,10 +227,11 @@ interface Graph {
   readonly musicDuck: GainNode;
   /** Music and effects on their way to the master: ducked under the announcer. */
   readonly underVoice: GainNode;
-  /** Over the world: the low-pass that follows low health, and the low-pass and duck after a close blast. */
+  /** Over the world: the low-pass that follows low health, the low-pass and duck after a close blast, and the brief near-miss suppression duck. */
   readonly dangerFilter: BiquadFilterNode;
   readonly blastFilter: BiquadFilterNode;
   readonly blastDuck: GainNode;
+  readonly suppressDuck: GainNode;
 }
 
 function now(): number {
@@ -307,6 +309,7 @@ export function createSoundSystem(options?: SoundSystemOptions): SoundSystem {
   let scene: { scene: MusicScene; timeLeft: number | null } = { scene: 'silence', timeLeft: null };
   const musicEnvelope = new DuckEnvelope();
   const voiceEnvelope = new DuckEnvelope();
+  const suppressEnvelope = new DuckEnvelope();
   const heart = new Heartbeat();
   let lowHealth: number | null = null;
   let worldCutoff = WORLD_OPEN_HZ;
@@ -367,6 +370,7 @@ export function createSoundSystem(options?: SoundSystemOptions): SoundSystem {
     };
     const musicDuck = gain(1, buses.music);
     const blastDuck = gain(1, buses.effects);
+    const suppressDuck = gain(1, blastDuck);
     const lowpass = (to: AudioNode): BiquadFilterNode => {
       const f = c.createBiquadFilter();
       f.type = 'lowpass';
@@ -375,7 +379,7 @@ export function createSoundSystem(options?: SoundSystemOptions): SoundSystem {
       f.connect(to);
       return f;
     };
-    const blastFilter = lowpass(blastDuck);
+    const blastFilter = lowpass(suppressDuck);
     const dangerFilter = lowpass(blastFilter);
     const world = gain(1, dangerFilter);
     const local = gain(1, buses.effects);
@@ -389,7 +393,7 @@ export function createSoundSystem(options?: SoundSystemOptions): SoundSystem {
       input.connect(conv).connect(world);
       return input;
     };
-    return { master, world, local, reverbIn: { outdoor: makeReverb(irs.outdoor), indoor: makeReverb(irs.indoor) }, buses, musicDuck, underVoice, dangerFilter, blastFilter, blastDuck };
+    return { master, world, local, reverbIn: { outdoor: makeReverb(irs.outdoor), indoor: makeReverb(irs.indoor) }, buses, musicDuck, underVoice, dangerFilter, blastFilter, blastDuck, suppressDuck };
   }
 
   /** The score's player, made with the graph: it starts the scene the game is already in once its stems are rendered. */
@@ -512,6 +516,19 @@ export function createSoundSystem(options?: SoundSystemOptions): SoundSystem {
       level.cancelScheduledValues(startTime);
       level.setTargetAtTime(floor, startTime, DUCK.attack);
       level.setTargetAtTime(1, releaseAt, DUCK.release);
+    }
+
+    // Close supersonic near-misses briefly duck the ambient world bed right after the crack's front for suppression punch.
+    if (event === 'bulletCrack') {
+      const sup = nearMissDuck(params.intensity ?? 0);
+      if (sup) {
+        const duckAt = startTime + 0.004;
+        const { floor, releaseAt } = suppressEnvelope.trigger(duckAt, dbToLinear(-sup.depth), sup.hold);
+        const level = g.suppressDuck.gain;
+        level.cancelScheduledValues(duckAt);
+        level.setTargetAtTime(floor, duckAt, NEAR_MISS_DUCK.attack);
+        level.setTargetAtTime(1, releaseAt, NEAR_MISS_DUCK.release);
+      }
     }
 
     const input = c.createGain();

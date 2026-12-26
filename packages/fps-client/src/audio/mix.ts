@@ -74,6 +74,22 @@ export function musicDuck(event: SoundEventName, direct: number): { depth: numbe
 /** Under the announcer: everything but the UI comes down this far (dB) while a line is said. */
 export const VOICE_DUCK_DB = 5;
 
+/** Brief, crisp transient duck when a supersonic round cracks close by (near-miss suppression feel). */
+export const NEAR_MISS_DUCK = { attack: 0.008, release: 0.14, minIntensity: 0.35, minDepthDb: 2.2, maxDepthDb: 4.5, minHold: 0.04, maxHold: 0.08 } as const;
+
+/**
+ * Transient world duck for a close incoming near-miss (`intensity` 0..1), or
+ * null when the round passed too far away to suppress.
+ */
+export function nearMissDuck(intensity: number): { readonly depth: number; readonly hold: number } | null {
+  if (!Number.isFinite(intensity) || intensity < NEAR_MISS_DUCK.minIntensity) return null;
+  const k = Math.min(1, (intensity - NEAR_MISS_DUCK.minIntensity) / (1 - NEAR_MISS_DUCK.minIntensity));
+  return {
+    depth: NEAR_MISS_DUCK.minDepthDb + (NEAR_MISS_DUCK.maxDepthDb - NEAR_MISS_DUCK.minDepthDb) * k,
+    hold: NEAR_MISS_DUCK.minHold + (NEAR_MISS_DUCK.maxHold - NEAR_MISS_DUCK.minHold) * k,
+  };
+}
+
 /** About how long (s) a line takes to say, for holding the duck under it. */
 export function speechSeconds(line: string): number {
   const words = line.trim().split(/\s+/).filter(Boolean).length;

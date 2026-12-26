@@ -285,8 +285,8 @@ describe('the camera with the body', () => {
     expect(whole.most).toBeGreaterThan(0.5 * DEG);
     expect(half.most / whole.most).toBeCloseTo(0.5, 2);
     expect(none.most).toBe(0);
-    expect(whole.fov / walkFov).toBeCloseTo(1.04, 2);
-    expect(half.fov / walkFov).toBeCloseTo(1.02, 2);
+    expect(whole.fov / walkFov).toBeCloseTo(1.06, 2);
+    expect(half.fov / walkFov).toBeCloseTo(1.03, 2);
     expect(none.fov).toBeCloseTo(walkFov, 6);
   });
 });

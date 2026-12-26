@@ -30,7 +30,8 @@ export const PICTURE: QualityProfile = {
   shadowMapSize: 2048,
   shadowDistance: 45,
   shadowRate: 30,
-  aoSamples: 8,
+  // Half-res GTAO temporally accumulated by TRAA: 4 samples keeps steady-state AO quality while cutting GPU cost.
+  aoSamples: 4,
   viewmodelSamples: 4,
   particles: 1,
   scatterDensity: 1,

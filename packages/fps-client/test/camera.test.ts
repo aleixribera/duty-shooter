@@ -1,7 +1,7 @@
 import { usercmd, type PlayerOutput, type Solid } from '@duty-shooter/fps-core';
 import { box, createHeadlessMatch, playerClip } from '@duty-shooter/fps-core/harness';
 import { describe, expect, it } from 'vitest';
-import { FirstPersonCamera, mantleView, shotPose } from '../src/camera';
+import { FirstPersonCamera, MOVE_FOV, mantleView, nearMissFlinch, shotPose } from '../src/camera';
 import { DEFAULT_SETTINGS } from '../src/settings';
 
 const DEG = Math.PI / 180;
@@ -19,14 +19,48 @@ function settledFov(p: PlayerOutput): number {
 }
 
 describe('first-person camera FOV', () => {
-  it('widens a little when sprinting, and a little more in a slide', () => {
+  it('widens punchily when sprinting, and more in a slide, with crisp ease-in', () => {
     const walk = settledFov(player('walk'));
-    expect(settledFov(player('sprint')) / walk).toBeCloseTo(1.04, 2);
-    expect(settledFov(player('slide')) / walk).toBeCloseTo(1.06, 2);
+    expect(MOVE_FOV.sprint).toBe(1.06);
+    expect(MOVE_FOV.slide).toBe(1.09);
+    expect(settledFov(player('sprint')) / walk).toBeCloseTo(1.06, 2);
+    expect(settledFov(player('slide')) / walk).toBeCloseTo(1.09, 2);
+    // Crisp ease-in: past halfway to the slide FOV target within 100 ms.
+    const cam = new FirstPersonCamera();
+    const walkP = player('walk');
+    const slideP = player('slide');
+    cam.update({ prev: walkP, cur: walkP, alpha: 0, look: { yaw: 0, pitch: 0 }, cmd: { yaw: 0, pitch: 0 }, dt: 1 / 60 }, DEFAULT_SETTINGS);
+    for (let i = 0; i < 6; i++) cam.update({ prev: slideP, cur: slideP, alpha: 0, look: { yaw: 0, pitch: 0 }, cmd: { yaw: 0, pitch: 0 }, dt: 1 / 60 }, DEFAULT_SETTINGS);
+    expect(cam.camera.fov / walk).toBeGreaterThan(1.05);
   });
 
   it('does not widen while aiming', () => {
     expect(settledFov(player('sprint', 1))).toBeCloseTo(settledFov(player('walk', 1)), 3);
+  });
+});
+
+describe('near-miss suppression micro-camera-flinch', () => {
+  it('stays silent on distant cracks, kicks subtly on close ones, and never impairs aim angles', () => {
+    expect(nearMissFlinch(0.2, 1)).toEqual({ pitch: 0, yaw: 0, roll: 0 });
+    const right = nearMissFlinch(1, 1);
+    const left = nearMissFlinch(1, -1);
+    expect(right.pitch).toBeGreaterThan(0);
+    expect(right.pitch).toBeLessThan(0.3);
+    expect(right.roll).toBeGreaterThan(0);
+    expect(left.roll).toBe(-right.roll);
+
+    const cam = new FirstPersonCamera();
+    const p = player('walk');
+    const frame = { prev: p, cur: p, alpha: 0, look: { yaw: 0.4, pitch: -0.1 }, cmd: { yaw: 0, pitch: 0 }, dt: 1 / 60 };
+    const noMotion = { ...DEFAULT_SETTINGS, cameraMotion: 0 };
+    cam.update(frame, noMotion);
+    cam.nearMiss(0.95, 1);
+    const pose = cam.update(frame, noMotion);
+    // Aim pose is untouched; only visual camera rotation shakes subtly.
+    expect(pose.yaw).toBeCloseTo(0.4, 9);
+    expect(pose.pitch).toBeCloseTo(-0.1, 9);
+    expect(Math.abs(cam.camera.rotation.z)).toBeGreaterThan(0);
+    expect(Math.abs(cam.camera.rotation.z)).toBeLessThan(1 * DEG);
   });
 });
 

@@ -208,6 +208,7 @@ const DAWN: Lighting = {
   skyIntensity: 0.7,
   ground: [0.36, 0.29, 0.24],
   cloudCover: 0.3,
+  heatShimmer: true,
 };
 
 /** The work lamps' light (linear): a warm white. */

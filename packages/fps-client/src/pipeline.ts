@@ -3,8 +3,19 @@ import { HalfFloatType, RenderPipeline, Vector2, Vector3, type Matrix4, type Nod
 import { ao } from 'three/examples/jsm/tsl/display/GTAONode.js';
 import { bloom } from 'three/examples/jsm/tsl/display/BloomNode.js';
 import { currentLighting, sunColor } from './surface-materials';
+import type { Lighting } from './surfaces/lighting';
 import { PICTURE } from './quality';
 import { TakingTurnsTRAA } from './traa';
+
+/** Whether a map's lighting enables the distant desert heat-shimmer pass. */
+export function hasHeatShimmer(lighting?: Pick<Lighting, 'heatShimmer'> | null): boolean {
+  return lighting?.heatShimmer === true;
+}
+
+export interface PipelineOptions {
+  /** Enable distant desert heat shimmer (skipped on non-desert maps to save depth reads and ALU). */
+  readonly heatShimmer?: boolean;
+}
 
 const BLOOM = 0.1;
 
@@ -243,7 +254,7 @@ export class GamePipeline {
   /** What to build shaders for ahead of drawing: the scenes and the passes that draw them. */
   readonly #passes: { scene: Scene; camera: PerspectiveCamera; pass: ReturnType<typeof pass>; depth: number; samples: number; unjittered: Matrix4 | null }[];
 
-  constructor(renderer: WebGPURenderer, world: Scene, camera: PerspectiveCamera, view: Scene, viewCamera: PerspectiveCamera) {
+  constructor(renderer: WebGPURenderer, world: Scene, camera: PerspectiveCamera, view: Scene, viewCamera: PerspectiveCamera, options?: PipelineOptions) {
     this.#renderer = renderer;
     this.#camera = camera;
     // The viewmodel pass needs a transparent clear so it can be laid over the world.
@@ -272,8 +283,9 @@ export class GamePipeline {
     // (The types leave out TRAA's texture node.)
     const image = (t as unknown as { getTextureNode(): TextureNode }).getTextureNode();
     const unjittered = (t as unknown as { _originalProjectionMatrix: Matrix4 })._originalProjectionMatrix;
-    // The shimmer goes after the reprojection, so the two don't fight.
-    const color = sharpened(image, shimmer(depth, camera));
+    // The shimmer goes after the reprojection, so the two don't fight; skip completely on non-desert maps.
+    const heatShimmer = options?.heatShimmer ?? true;
+    const color = heatShimmer ? sharpened(image, shimmer(depth, camera)) : sharpened(image, screenUV as unknown as Node<'vec2'>);
     // The viewmodel is small and close: 4x MSAA on its own pass keeps its edges clean.
     const viewSamples = PICTURE.viewmodelSamples > 1 ? PICTURE.viewmodelSamples : 0;
     const viewPass = pass(view, viewCamera, { samples: viewSamples });

@@ -13,7 +13,7 @@ function tick(dst: Float32Array, sr: number, rng: Rng, heavy: boolean): void {
   if (heavy) thump(dst, sr, { at: 0, f0: 180, f1: 120, glideTau: 0.01, attack: 0.0005, tau: 0.015, gain: 0.8 });
 }
 
-function marker(id: string, seconds: number, gain: number, draw: (dst: Float32Array, sr: number, rng: Rng) => void): Voice & VoiceExtras {
+function marker(id: string, seconds: number, gain: number, draw: (dst: Float32Array, sr: number, rng: Rng) => void, hpHz = 80): Voice & VoiceExtras {
   return synthVoice({
     id,
     variants: 3,
@@ -22,7 +22,7 @@ function marker(id: string, seconds: number, gain: number, draw: (dst: Float32Ar
     render(_key, rng, sr) {
       const dst = buffer(sr, seconds);
       draw(dst, sr, rng);
-      return [finish(dst, sr, 0.5, 80)];
+      return [finish(dst, sr, 0.5, hpHz)];
     },
     gain: () => gain,
     // UI feedback must be consistent: almost no jitter.
@@ -35,29 +35,50 @@ function marker(id: string, seconds: number, gain: number, draw: (dst: Float32Ar
 export const hitMarkerVoice = (): Voice & VoiceExtras => marker('hitMarker', 0.035, 0.38, (d, sr, rng) => tick(d, sr, rng, false));
 
 /**
- * The kill confirm, in two parts: the heavy tick the moment the shot lands,
- * then a short bright ping a few hundredths later that says it was a kill.
- * Dry and brief, so a second kill's confirm is heard apart from the first's.
+ * The kill confirm, in two parts: the heavy tick + subtle sub-bass thump the
+ * moment the shot lands, then a short bright ping a few hundredths later that
+ * says it was a kill. Dry and brief, so a second kill's confirm is heard apart
+ * from the first's.
  */
 export const killMarkerVoice = (): Voice & VoiceExtras =>
-  marker('killMarker', 0.3, 0.5, (d, sr, rng) => {
-    tick(d, sr, rng, true);
-    const f = rng.range(1740, 1780);
-    modes(d, sr, 0.045, [f, f * 2, f * 3.01], [1, 0.36, 0.14], [0.075, 0.045, 0.022], 0.62, 0.0006);
-  });
+  marker(
+    'killMarker',
+    0.3,
+    0.52,
+    (d, sr, rng) => {
+      tick(d, sr, rng, true);
+      // Subtle sub-bass kill-confirm thump: tactile low-end weight without clipping or mud.
+      thump(d, sr, { at: 0.002, f0: 96, f1: 48, glideTau: 0.025, attack: 0.001, tau: 0.055, gain: 0.55 });
+      const f = rng.range(1740, 1780);
+      modes(d, sr, 0.045, [f, f * 2, f * 3.01], [1, 0.38, 0.16], [0.075, 0.045, 0.022], 0.65, 0.0006);
+    },
+    40,
+  );
 
 /**
- * A kill through the head: the same two parts a fifth higher, the tick the
- * light one, and the ping a struck bar with a crisp top over it.
+ * A kill through the head: crisp metallic/bone snap + subtle sub-bass confirm
+ * thump, then the struck-bar high ping with crisp air over it so it cuts
+ * cleanly over full-auto gunfire.
  */
 export const headshotKillVoice = (): Voice & VoiceExtras =>
-  marker('headshotKill', 0.45, 0.52, (d, sr, rng) => {
-    tick(d, sr, rng, false);
-    const b = rng.range(2610, 2660);
-    // The top: a breath of air above 7 kHz on the ping's attack.
-    noiseBurst(d, sr, rng, { at: 0.04, attack: 0.0002, tau: 0.006, gain: 0.58, mode: 'highpass', freq: 7000, length: 0.03 });
-    modes(d, sr, 0.04, [b, b * 1.006, b * 2.76, b * 5.4], [1, 0.58, 0.38, 0.18], [0.16, 0.13, 0.07, 0.03], 0.65, 0.0004);
-  });
+  marker(
+    'headshotKill',
+    0.45,
+    0.54,
+    (d, sr, rng) => {
+      tick(d, sr, rng, false);
+      // Crisp bone/metallic snap transient.
+      noiseBurst(d, sr, rng, { at: 0.001, attack: 0.0001, tau: 0.0025, gain: 0.85, mode: 'bandpass', freq: rng.range(4600, 5600), q: 1.4, length: 0.014 });
+      noiseBurst(d, sr, rng, { at: 0.002, attack: 0.0002, tau: 0.005, gain: 0.65, mode: 'bandpass', freq: rng.range(1750, 2050), q: 1.2, length: 0.02 });
+      // Subtle sub-bass kill-confirm weight.
+      thump(d, sr, { at: 0.003, f0: 102, f1: 50, glideTau: 0.026, attack: 0.001, tau: 0.06, gain: 0.58 });
+      const b = rng.range(2610, 2660);
+      // The top: a breath of air above 7 kHz on the ping's attack.
+      noiseBurst(d, sr, rng, { at: 0.04, attack: 0.0002, tau: 0.006, gain: 0.62, mode: 'highpass', freq: 7000, length: 0.03 });
+      modes(d, sr, 0.04, [b, b * 1.006, b * 2.76, b * 5.4], [1, 0.6, 0.4, 0.2], [0.16, 0.13, 0.07, 0.03], 0.68, 0.0004);
+    },
+    40,
+  );
 
 /**
  * Rapid multi-kill chime: a crisp ascending chord progression that steps up for
@@ -117,11 +138,14 @@ export const challengeDoneVoice = (): Voice & VoiceExtras =>
   });
 
 export const headshotMarkerVoice = (): Voice & VoiceExtras =>
-  marker('headshotMarker', 0.4, 0.46, (d, sr, rng) => {
+  marker('headshotMarker', 0.4, 0.5, (d, sr, rng) => {
     tick(d, sr, rng, false);
+    // Crisp metallic/bone snap so headshots cut cleanly over full-auto gunfire.
+    noiseBurst(d, sr, rng, { at: 0.001, attack: 0.0001, tau: 0.0022, gain: 0.85, mode: 'bandpass', freq: rng.range(4800, 5800), q: 1.5, length: 0.012 });
+    noiseBurst(d, sr, rng, { at: 0.002, attack: 0.0002, tau: 0.0045, gain: 0.6, mode: 'bandpass', freq: rng.range(1800, 2150), q: 1.2, length: 0.018 });
     // Metallic "clink": free-bar modes plus a slightly detuned twin for a helmet-like shimmer.
     const b = rng.range(3050, 3150);
-    modes(d, sr, 0.002, [b, b * 1.006, b * 2.76, b * 5.4, b * 8.93], [1, 0.6, 0.4, 0.25, 0.1], [0.22, 0.18, 0.12, 0.06, 0.03], 0.55);
+    modes(d, sr, 0.002, [b, b * 1.006, b * 2.76, b * 5.4, b * 8.93], [1, 0.62, 0.42, 0.26, 0.12], [0.22, 0.18, 0.12, 0.06, 0.03], 0.62);
   });
 
 /** A ping: two soft rising notes, a fifth apart, like a radio's call tone. */

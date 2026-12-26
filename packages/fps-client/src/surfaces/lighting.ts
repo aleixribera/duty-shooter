@@ -28,6 +28,8 @@ export interface Lighting {
   readonly modelFill?: number;
   /** How much of the sky is cloud, 0 (clear) to 1 (overcast); 0.45 if unset. Drawn only: the bake and the probes keep the plain sky. */
   readonly cloudCover?: number;
+  /** Distant desert heat shimmer over the horizon; omitted/false on non-desert maps to skip the post-process pass. */
+  readonly heatShimmer?: boolean;
 }
 
 /** The cloud a map's sky has when its light doesn't say. */
@@ -47,6 +49,7 @@ export const LIGHTING: Lighting = {
   skyHorizon: [0.86, 0.8, 0.7],
   skyIntensity: 0.85,
   ground: [0.42, 0.36, 0.27],
+  heatShimmer: true,
 };
 
 /** Sky radiance in direction `d` (unit) under `lighting`. */

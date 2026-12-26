@@ -7,8 +7,23 @@ export { shotPose } from './surfaces/ending';
 
 const DEG = Math.PI / 180;
 
-/** Movement FOV, as a multiplier: a touch wider at speed, eased in and out, and never while aiming. */
-const MOVE_FOV: Partial<Record<PlayerOutput['movement'], number>> = { sprint: 1.04, slide: 1.06 };
+/** Movement FOV, as a multiplier: punchy kick at sprint and slide speed, eased crisply in and out, and never while aiming. */
+export const MOVE_FOV: Partial<Record<PlayerOutput['movement'], number>> = { sprint: 1.06, slide: 1.09 };
+/** Ease-in / ease-out time constants (s) for movement FOV momentum. */
+const MOVE_FOV_IN = 0.09;
+const MOVE_FOV_OUT = 0.13;
+
+/**
+ * Subtle incoming near-miss micro-camera-flinch (degrees), purely visual
+ * shake with zero impairment to aim control. Returns zeros when the round
+ * passed too far away (`intensity < 0.3`).
+ */
+export function nearMissFlinch(intensity: number, side: number): { readonly pitch: number; readonly yaw: number; readonly roll: number } {
+  const k = Math.min(1, Math.max(0, (intensity - 0.3) / 0.7));
+  if (k <= 0) return { pitch: 0, yaw: 0, roll: 0 };
+  const dir = side >= 0 ? 1 : -1;
+  return { pitch: 0.18 * k, yaw: 0.12 * k * dir, roll: 0.45 * k * dir };
+}
 /** Downed, the view lies this far over (degrees), head on the ground. */
 const DOWNED_ROLL = 12;
 /** A strafe leans the view into it by this much (degrees) at `FULL_STRAFE` m/s and past it. */
@@ -111,6 +126,13 @@ export class FirstPersonCamera {
     this.#shakeRoll.velocity += roll * by;
   }
 
+  /** Subtle micro-camera-flinch from a close supersonic near-miss (purely visual; zero aim impairment). */
+  nearMiss(intensity: number, side: number): void {
+    const f = nearMissFlinch(intensity, side);
+    if (f.pitch === 0 && f.yaw === 0 && f.roll === 0) return;
+    this.kick(f.pitch, f.yaw, f.roll);
+  }
+
   update(frame: CameraFrame, settings: Settings): { position: Vec3; yaw: number; pitch: number } {
     const { prev, cur, alpha, dt } = frame;
     const lerp = (a: number, b: number) => a + (b - a) * alpha;
@@ -179,7 +201,8 @@ export class FirstPersonCamera {
     const hip = verticalFov(settings.fov);
     const aimed = verticalFov(adsFovDeg(settings, heldRow(cur).handling.zoom.value));
     const moveTarget = 1 + ((MOVE_FOV[cur.movement] ?? 1) - 1) * (1 - eased) * this.#effects;
-    this.#fovScale += (moveTarget - this.#fovScale) * (1 - Math.exp(-dt / 0.15));
+    const fovTau = moveTarget > this.#fovScale ? MOVE_FOV_IN : MOVE_FOV_OUT;
+    this.#fovScale += (moveTarget - this.#fovScale) * (1 - Math.exp(-dt / fovTau));
     const fov = (hip + (aimed - hip) * eased) * this.#fovScale;
     if (Math.abs(cam.fov - fov / DEG) > 1e-4) {
       cam.fov = fov / DEG;
