@@ -12,7 +12,7 @@ export const TERRAIN_CHUNK = 64;
 /** Cells between a chunk's vertices, by detail. */
 const STEPS = [1, 2, 4, 8] as const;
 /** How far off (m) each detail but the last ends. */
-const LIMITS = [72, 160, 340] as const;
+const LIMITS = [72, 130, 270] as const;
 /** How far past a limit a chunk has to go before it changes (m). */
 const HOLD = 12;
 /** A skirt's depth, in steps: past any rise a coarse chunk can miss between two of its vertices on walkable ground. */

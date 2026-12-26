@@ -149,4 +149,20 @@ describe('plants view: tiled static chunks', () => {
     const juniper = new TiledKindView({ ...bushes(row(10, 10)), asset: 'juniper', lod: 'juniper-lod' }, triangle, () => new MeshBasicNodeMaterial());
     expect(juniper.meshes.every((m) => m.castShadow === false)).toBe(true);
   });
+
+  it('restricts shadow casting to within shadowDistance + 8 m and collects every mesh for batched warm-up', () => {
+    const rock = new TiledKindView({ asset: 'rock-a', lod: 'rock-a-lod', near: 20, far: 400, thin: false, sway: 0, instances: row(80, 10) }, triangle, () => new MeshBasicNodeMaterial());
+
+    // At 4x zoom, near reaches 80 m, but only tiles within shadowDistance + 8 m (53 m) cast shadows.
+    rock.update(0, 0, 0, 4);
+    const visibleShadow = rock.meshes.filter((m) => m.visible && m.castShadow);
+    const visibleNoShadow = rock.meshes.filter((m) => m.visible && !m.castShadow);
+    expect(visibleShadow.length).toBeGreaterThan(0);
+    expect(visibleNoShadow.length).toBeGreaterThan(0);
+
+    // collectWarmup includes every mesh for batched GPU warm-up behind the loading screen.
+    const warmup: { mesh: unknown; shadow: boolean }[] = [];
+    rock.collectWarmup(warmup as never);
+    expect(warmup.length).toBe(rock.meshes.length);
+  });
 });

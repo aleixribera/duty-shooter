@@ -796,6 +796,16 @@ export class WorldView {
     };
   }
 
+  /** Batched warm-up steps for plants, built cells, and surface blocks so every GPU buffer/bind group warms before play. */
+  showPlantBatches(): (() => () => void)[] {
+    const batches = this.#plants?.showWarmupBatches() ?? [];
+    if (this.#surfaceBlocks) {
+      const blocks = this.#surfaceBlocks;
+      batches.unshift(() => blocks.showAll());
+    }
+    return batches;
+  }
+
   /** Redraws the shadow map on the next frame, whatever its refresh rate. */
   redrawShadow(): void {
     this.#sun.shadow.needsUpdate = true;

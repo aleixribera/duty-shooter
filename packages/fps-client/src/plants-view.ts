@@ -430,8 +430,13 @@ const SINGLE_TILE_LIMIT = 64;
 const SINGLE_TILE_SPAN = 160;
 /** Metres a side of merged static built-kit cells (tight 128 m cells keep shadow/frustum culling and near-LOD crisp). */
 const BUILT_MERGE_CELL = 128;
-const BUILT_MERGED_REGULAR_NEAR = 110;
+const BUILT_MERGED_REGULAR_NEAR = 75;
 const BUILT_MERGED_LANDMARK_NEAR = 160;
+/** Distance (m) within which static plant/built chunks cast sun shadows (tightly bound to the shadow map extent). */
+const SHADOW_REACH = PICTURE.shadowDistance + 8;
+const SHADOW_REACH2 = SHADOW_REACH * SHADOW_REACH;
+/** Meshes warmed per batch behind the loading screen so no single warm-up frame stalls. */
+const WARMUP_BATCH_SIZE = 320;
 /** Small soft-cover bushes skip casting shadows to trim shadow-pass draws while hard cover, trees, and buildings keep them. */
 const skipsShadow = (kind: PlantKind): boolean => kind.thin || kind.asset.startsWith('bush-') || kind.asset === 'juniper';
 /**
@@ -753,6 +758,10 @@ export class TiledKindView {
                 if (t.lodMeshes) setMeshesVisible(t.lodMeshes, false);
               } else if (td2 <= near2 || !t.lodMeshes) {
                 setMeshesVisible(t.nearMeshes, true);
+                const casts = this.#shadow && td2 <= SHADOW_REACH2;
+                for (const m of t.nearMeshes) {
+                  if (m.castShadow !== casts) m.castShadow = casts;
+                }
                 if (t.lodMeshes) setMeshesVisible(t.lodMeshes, false);
               } else {
                 setMeshesVisible(t.nearMeshes, false);
@@ -769,13 +778,30 @@ export class TiledKindView {
   showCasters(): () => void {
     const mesh = this.#shadow ? this.#firstNear : null;
     if (!mesh) return () => undefined;
-    const { visible, frustumCulled } = mesh;
+    const { visible, frustumCulled, castShadow } = mesh;
     mesh.visible = true;
     mesh.frustumCulled = false;
+    mesh.castShadow = true;
     return () => {
       mesh.visible = visible;
       mesh.frustumCulled = frustumCulled;
+      mesh.castShadow = castShadow;
     };
+  }
+
+  /** Collects every chunk mesh of this kind with whether it may cast a shadow, for batched GPU warm-up. */
+  collectWarmup(out: { mesh: InstancedMesh; shadow: boolean }[]): void {
+    const shadowSet = new Set<InstancedMesh>();
+    if (this.#shadow) {
+      for (const block of this.#blocks) {
+        for (const q of block.quads) {
+          for (const t of q.tiles) {
+            for (const m of t.nearMeshes) shadowSet.add(m);
+          }
+        }
+      }
+    }
+    for (const mesh of this.meshes) out.push({ mesh, shadow: shadowSet.has(mesh) });
   }
 
   get drawn(): number {
@@ -992,6 +1018,8 @@ export class PlantsView {
         if (c.lodMesh) c.lodMesh.visible = false;
       } else if (d2 <= near * near || !c.lodMesh) {
         c.nearMesh.visible = true;
+        const casts = d2 <= SHADOW_REACH2;
+        if (c.nearMesh.castShadow !== casts) c.nearMesh.castShadow = casts;
         if (c.lodMesh) c.lodMesh.visible = false;
       } else {
         c.nearMesh.visible = false;
@@ -1008,27 +1036,68 @@ export class PlantsView {
   }
 
   /**
-   * For the warm-up frame: every mesh that casts a shadow on show, with culling
-   * off and at least one plant. An instanced mesh's shaders are its own, and a
-   * compile builds only the main picture's; drawn here, each kind's shadow
-   * shader is built behind the loading screen, not as that kind first casts a
-   * shadow in play. Returns what puts them back.
+   * For the warm-up frame: every merged built cell and representative plant
+   * shadow caster on show, with culling off, so shaders and GPU buffers warm
+   * behind the loading screen. Returns what puts them back.
    */
   showCasters(): () => void {
     const restore = this.#kinds.map((k) => k.showCasters());
-    const firstBuilt = this.#builtCells[0]?.nearMesh;
-    if (firstBuilt) {
-      const { visible, frustumCulled } = firstBuilt;
-      firstBuilt.visible = true;
-      firstBuilt.frustumCulled = false;
-      restore.push(() => {
-        firstBuilt.visible = visible;
-        firstBuilt.frustumCulled = frustumCulled;
-      });
+    for (const cell of this.#builtCells) {
+      for (const [mesh, casts] of [
+        [cell.nearMesh, true],
+        [cell.lodMesh, false],
+      ] as const) {
+        if (!mesh) continue;
+        const { visible, frustumCulled, castShadow } = mesh;
+        mesh.visible = true;
+        mesh.frustumCulled = false;
+        mesh.castShadow = casts;
+        restore.push(() => {
+          mesh.visible = visible;
+          mesh.frustumCulled = frustumCulled;
+          mesh.castShadow = castShadow;
+        });
+      }
     }
     return () => {
       for (const put of restore) put();
     };
+  }
+
+  /**
+   * Splits warming EVERY merged built cell and EVERY static plant tile/quad/block
+   * across small batches so all GPU buffers and bind groups are created behind
+   * the loading screen without stalling any single warm-up frame.
+   */
+  showWarmupBatches(): (() => () => void)[] {
+    const items: { mesh: Mesh; shadow: boolean }[] = [];
+    for (const cell of this.#builtCells) {
+      items.push({ mesh: cell.nearMesh, shadow: true });
+      if (cell.lodMesh) items.push({ mesh: cell.lodMesh, shadow: false });
+    }
+    for (const k of this.#kinds) k.collectWarmup(items as { mesh: InstancedMesh; shadow: boolean }[]);
+    const batches: (() => () => void)[] = [];
+    for (let i = 0; i < items.length; i += WARMUP_BATCH_SIZE) {
+      const slice = items.slice(i, i + WARMUP_BATCH_SIZE);
+      batches.push(() => {
+        const restore: (() => void)[] = [];
+        for (const { mesh, shadow } of slice) {
+          const { visible, frustumCulled, castShadow } = mesh;
+          mesh.visible = true;
+          mesh.frustumCulled = false;
+          mesh.castShadow = shadow;
+          restore.push(() => {
+            mesh.visible = visible;
+            mesh.frustumCulled = frustumCulled;
+            mesh.castShadow = castShadow;
+          });
+        }
+        return () => {
+          for (const put of restore) put();
+        };
+      });
+    }
+    return batches;
   }
 
   /** How many plants each level draws now, for `?stats`. */

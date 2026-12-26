@@ -1,6 +1,7 @@
 import type { Solid, Vec3 } from '@duty-shooter/fps-core';
 import { Group, type Object3D } from 'three/webgpu';
 import type { SurfaceLayout } from './surfaces';
+import { PICTURE } from './quality';
 
 /**
  * A large map's static surfaces in blocks (ticket 10). Merged per finish over
@@ -16,6 +17,8 @@ export const SURFACE_FAR = 400;
 export const FAR_SMALLEST = 6;
 /** How far past the line a block goes before it changes (m), so one on it doesn't flicker. */
 const HOLD = 12;
+/** Distance (m) within which a surface block casts into the sun shadow map. */
+const SHADOW_REACH = PICTURE.shadowDistance + 8;
 
 /** One block of the map: its ground square and the faces it draws near and far (indices into the layout's faces). */
 export interface SurfaceBlock {
@@ -73,12 +76,12 @@ export interface DrawnBlock {
 /** Shows each block near or far by how far its nearest point is from the viewer. */
 export class SurfaceBlocks {
   readonly root = new Group();
-  readonly #blocks: { readonly block: DrawnBlock; near: boolean | null }[];
+  readonly #blocks: { readonly block: DrawnBlock; near: boolean | null; shadow: boolean | null }[];
 
   constructor(blocks: readonly DrawnBlock[]) {
     this.root.matrixAutoUpdate = false;
     this.root.updateMatrix();
-    this.#blocks = blocks.map((block) => ({ block, near: null }));
+    this.#blocks = blocks.map((block) => ({ block, near: null, shadow: null }));
     for (const { block } of this.#blocks) this.root.add(...block.near, ...block.far);
   }
 
@@ -88,10 +91,16 @@ export class SurfaceBlocks {
       const distance = Math.hypot(Math.max(x0 - viewer[0], 0, viewer[0] - x1), Math.max(z0 - viewer[2], 0, viewer[2] - z1));
       const line = b.near === null ? SURFACE_FAR : b.near ? SURFACE_FAR + HOLD : SURFACE_FAR - HOLD;
       const near = distance < line;
-      if (near === b.near) continue;
-      b.near = near;
-      for (const m of b.block.near) m.visible = near;
-      for (const m of b.block.far) m.visible = !near;
+      if (near !== b.near) {
+        b.near = near;
+        for (const m of b.block.near) m.visible = near;
+        for (const m of b.block.far) m.visible = !near;
+      }
+      const shadow = near && distance <= SHADOW_REACH;
+      if (shadow !== b.shadow) {
+        b.shadow = shadow;
+        for (const m of b.block.near) m.castShadow = shadow;
+      }
     }
   }
 
@@ -99,7 +108,18 @@ export class SurfaceBlocks {
   showAll(): () => void {
     const restore: (() => void)[] = [];
     for (const { block } of this.#blocks) {
-      for (const m of [...block.near, ...block.far]) {
+      for (const m of block.near) {
+        const { visible, frustumCulled, castShadow } = m;
+        m.visible = true;
+        m.frustumCulled = false;
+        m.castShadow = true;
+        restore.push(() => {
+          m.visible = visible;
+          m.frustumCulled = frustumCulled;
+          m.castShadow = castShadow;
+        });
+      }
+      for (const m of block.far) {
         const { visible, frustumCulled } = m;
         m.visible = true;
         m.frustumCulled = false;

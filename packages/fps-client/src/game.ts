@@ -688,10 +688,10 @@ export class Game {
         return [this.#arsenal.showSamples(this.#camera.camera), () => this.#worldView.redrawShadow()];
       },
       () => [this.#effects.showSamples()],
-      () => {
+      ...this.#worldView.showPlantBatches().map((show) => () => {
         this.#worldView.redrawShadow();
-        return [this.#worldView.showPlants(), () => this.#worldView.redrawShadow()];
-      },
+        return [show(), () => this.#worldView.redrawShadow()];
+      }),
     ];
   }
 
