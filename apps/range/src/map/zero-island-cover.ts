@@ -198,7 +198,7 @@ const FILL_REACH = 12.5;
 /** The same out in the shallows, which nobody has to cross. */
 const FILL_REACH_SEA = 13.5;
 /** Metres between the points checked for a gap. */
-const FILL_STEP = 5;
+const FILL_STEP = 4;
 /** Cover has to top this much over the ground it shelters (m). */
 const CHEST = 1.1;
 /** Ground this high or lower is sea, as bots see it. */
@@ -303,11 +303,12 @@ function onSummit(x: number, z: number): boolean {
   return Math.hypot(x - SUMMIT.x, z - SUMMIT.z) < SUMMIT.cliffTop + 12;
 }
 
-/** True when ground a player could stand on lies at (x, z), inside the Boundary and clear of cliff rims. */
+/** True when ground a player could stand on lies at (x, z), inside the Boundary and clear of alpine cliff rims. */
 function dryAt(ground: CoverGround, x: number, z: number): boolean {
   const y = ground.terrain.heightAt(x, z);
   if (y <= SHORE || ground.terrain.steepAt(x, z) || !ground.inside(x, z) || onSummit(x, z)) return false;
-  // Keep cover rocks back from sheer cliff lips so they never stretch vertically into cliff-teeth.
+  // Keep Frostbite cover rocks back from sheer alpine cliff lips so they never stretch vertically into cliff-teeth.
+  if (regionAt(x, z) !== 'frostbite-peaks') return true;
   return (
     !ground.terrain.steepAt(x + 3.5, z) &&
     !ground.terrain.steepAt(x - 3.5, z) &&
@@ -475,7 +476,7 @@ export function placeCover(ground: CoverGround): CoverPiece[] {
       const make = wet ? REEF : FILLERS[region as RegionId];
       const r = seeded(x, z, 77);
       search: for (let far = 0; far <= 10; far += 2) {
-        for (const [u, v] of AROUND) if (site(region, make, x + u * far, z + v * far, r, 1.5, y + CHEST + 0.3)) break search;
+        for (const [u, v] of AROUND) if (site(region, make, x + u * far, z + v * far, r, 1.5, y + CHEST + 0.6)) break search;
       }
     }
   }

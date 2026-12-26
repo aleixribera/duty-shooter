@@ -345,13 +345,9 @@ export function placePlants(ground: PlantGround, dressed: readonly DressedPiece[
     if (p.kind === 'rock') {
       const small = Math.max(p.width, p.depth, p.top - p.ground) < SMALL_ROCK;
       // Its finish and colour by the Region it stands in, which a piece of the sea's or a border's needn't be named for.
+      // Scale and base height stay matched to the rock's fitted collision solids so visual models and bullet hitboxes align.
       const where = regionAt(p.x, p.z);
-      // Non-uniform XYZ scale jitter & sink-depth variation so boulders read as natural embedded outcrops instead of uniform loaves.
-      const sx = p.width * (0.93 + r() * 0.15);
-      const sz = p.depth * (0.93 + r() * 0.15);
-      const sink = 0.06 + r() * 0.32;
-      const sy = (p.top - p.bottom) * (0.9 + r() * 0.16) + sink * 0.4;
-      kinds.add(rockKind(asset, small, rockLayer(asset, where)), p.x, p.bottom - sink, p.z, yaw, sx, sy, sz, shade(ROCK[where], 0.85 + r() * 0.28), snow);
+      kinds.add(rockKind(asset, small, rockLayer(asset, where)), p.x, p.bottom, p.z, yaw, p.width, p.top - p.bottom, p.depth, shade(ROCK[where], 0.85 + r() * 0.28), snow);
       modelled.push(...p.solids);
     } else if (p.kind === 'trunk') {
       const pine = asset === 'pine-trunk';
