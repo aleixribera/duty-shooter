@@ -241,14 +241,14 @@ export const FB_PLACED: readonly Placed[] = [
 /** The base's extra pieces: ice walls, sandbag walls, crates, fuel drums and snowcats. Offset from its middle, footprint, height, turn. */
 type Extra = readonly [kind: 'wall' | 'sandbags' | 'crate' | 'drums' | 'wreck', dx: number, dz: number, width: number, depth: number, height: number, yaw: number];
 const EXTRA: readonly Extra[] = [
-  // Ice walls: blue ice heaved up through the snow, head high.
-  ['wall', -40, 0, 12, 1.6, 3, 1.3],
-  ['wall', -10, 12, 8, 1.4, 2.6, 0.3],
-  ['wall', 40, 4, 10, 1.6, 2.8, 1.7],
-  ['wall', 14, 36, 9, 1.4, 2.6, -0.2],
-  ['wall', -38, -18, 8, 1.5, 2.8, 0.9],
-  ['wall', 4, -42, 10, 1.6, 3, 0.1],
-  ['wall', -28, 38, 8, 1.4, 2.6, 2.2],
+  // Embedded ice/rock escarpment ledges: broad, low-slung glacial ridges blended into the snowfield instead of vertical slabs.
+  ['wall', -40, 0, 12, 2.6, 2.35, 1.3],
+  ['wall', -10, 12, 8.5, 2.3, 2.15, 0.3],
+  ['wall', 40, 4, 10.5, 2.5, 2.25, 1.7],
+  ['wall', 14, 36, 9.5, 2.3, 2.15, -0.2],
+  ['wall', -38, -18, 8.5, 2.4, 2.25, 0.9],
+  ['wall', 4, -42, 10.5, 2.5, 2.35, 0.1],
+  ['wall', -28, 38, 8.5, 2.3, 2.15, 2.2],
   // Sandbag walls round the base, chest high.
   ['sandbags', -2, 18, 5, 1, 1.15, 0],
   ['sandbags', 22, -4, 5, 1, 1.15, Math.PI / 2],

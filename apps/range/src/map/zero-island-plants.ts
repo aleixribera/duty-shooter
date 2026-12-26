@@ -346,7 +346,12 @@ export function placePlants(ground: PlantGround, dressed: readonly DressedPiece[
       const small = Math.max(p.width, p.depth, p.top - p.ground) < SMALL_ROCK;
       // Its finish and colour by the Region it stands in, which a piece of the sea's or a border's needn't be named for.
       const where = regionAt(p.x, p.z);
-      kinds.add(rockKind(asset, small, rockLayer(asset, where)), p.x, p.bottom, p.z, yaw, p.width, p.top - p.bottom, p.depth, shade(ROCK[where], 0.88 + r() * 0.24), snow);
+      // Non-uniform XYZ scale jitter & sink-depth variation so boulders read as natural embedded outcrops instead of uniform loaves.
+      const sx = p.width * (0.93 + r() * 0.15);
+      const sz = p.depth * (0.93 + r() * 0.15);
+      const sink = 0.06 + r() * 0.32;
+      const sy = (p.top - p.bottom) * (0.9 + r() * 0.16) + sink * 0.4;
+      kinds.add(rockKind(asset, small, rockLayer(asset, where)), p.x, p.bottom - sink, p.z, yaw, sx, sy, sz, shade(ROCK[where], 0.85 + r() * 0.28), snow);
       modelled.push(...p.solids);
     } else if (p.kind === 'trunk') {
       const pine = asset === 'pine-trunk';
@@ -386,6 +391,32 @@ export function placePlants(ground: PlantGround, dressed: readonly DressedPiece[
     return y;
   };
   const patch = patches(2929, PATCH);
+
+  // Grounded shrub & tuft skirts tucked around the perimeter of rock outcrops so boulders sit naturally in the landscape.
+  for (const p of dressed) {
+    if (p.kind !== 'rock' || p.region === 'sea' || !p.dress || p.dress.asset.startsWith('rubble-')) continue;
+    const baseR = Math.max(p.width, p.depth) * 0.55 + 0.75;
+    const count = 1 + (r() < 0.55 ? 1 : 0);
+    for (let k = 0; k < count; k++) {
+      const ang = r() * Math.PI * 2;
+      const dist = baseR + r() * 0.9;
+      const sx = p.x + Math.cos(ang) * dist;
+      const sz = p.z + Math.sin(ang) * dist;
+      const layer = layerAt(sx, sz);
+      const growth = layer ? GROWTH[layer] : undefined;
+      if (!growth) continue;
+      const plant: SoftPlant = layer === 'snow' ? 'juniper' : growth.mix[0]![0];
+      const size = 0.65 + r() * 0.35;
+      const reach = SOFT_PLANTS[plant].reach * size;
+      const y = growsAt(sx, sz, reach);
+      if (y === null) continue;
+      const region = regionAt(sx, sz);
+      const snow = layer === 'snow' ? 0.7 : 0;
+      const tint = plant === 'bush-dry' || plant === 'grass-dry' ? DRY : LEAF[region];
+      kinds.add(KIND[plant], sx, y - 0.1, sz, r() * Math.PI * 2, size, size * (0.78 + r() * 0.28), size, shade(tint, 0.8 + r() * 0.28), snow);
+      soft.push({ x: sx, z: sz, radius: reach, bottom: y - 0.2, top: y + SOFT_PLANTS[plant].top * size });
+    }
+  }
 
   // Soft cover, a jittered grid per ground.
   const step = 3;

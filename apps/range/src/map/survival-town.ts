@@ -127,6 +127,9 @@ const FINISHES: Readonly<Record<string, Finish>> = {
   deck: { family: 'floor', color: 0x8f6a4a, accent: 0x6c4f37 },
   walk: { family: 'concrete', color: 0xc4bfb4, accent: 0x99948a },
   'garage.floor': { family: 'concrete', color: 0xa6a198, accent: 0x86827a },
+  foundation: { family: 'concrete', color: 0x8f8b83, accent: 0x747068 },
+  'foundation.cap': { family: 'concrete', color: 0xa8a399, accent: 0x8d887e },
+  curb: { family: 'concrete', color: 0xb7b1a6, accent: 0x979287 },
   // The lawns thin out into the desert over a few metres, along a ragged line: a ruled edge read as a green rectangle pasted on the sand (review 2026-11-12d).
   lawn: { family: 'grass', color: 0x768a42, accent: 0xa09c5e, fringe: { rect: LAWN, width: 5, into: DESERT } },
   street: { family: 'asphalt', color: 0x47494c },
@@ -397,12 +400,41 @@ function buildHouse(side: Side): void {
   // Main block, ground floor (wood frame walls with siding).
   const front = side.wallX(M.d0, M.x0 - h, M.x1 + h, 0, UPPER_FLOOR, 'wood', OUTER, [glass(-6, -3.5), door(HOUSE.frontDoor.x0), glass(3, 5)], out, 1);
   const back = side.wallX(M.d1, M.x0 - h, M.x1 + h, 0, UPPER_FLOOR, 'wood', OUTER, [door(-4), glass(1, 4, 1.0)], out, -1);
-  side.wallD(M.x1, M.d0 + h, M.d1 - h, 0, UPPER_FLOOR, 'wood', OUTER, [glass(17, 19.5), glass(26, 28)], out, -1);
-  side.wallD(M.x0, M.d0 + h, M.d1 - h, 0, UPPER_FLOOR, 'wood', OUTER, [door(16), door(25), glass(29, 30.5)], out, 1);
+  const east = side.wallD(M.x1, M.d0 + h, M.d1 - h, 0, UPPER_FLOOR, 'wood', OUTER, [glass(17, 19.5), glass(26, 28)], out, -1);
+  const west = side.wallD(M.x0, M.d0 + h, M.d1 - h, 0, UPPER_FLOOR, 'wood', OUTER, [door(16), door(25), glass(29, 30.5)], out, 1);
   side.corner(front[0], 'west', -1);
   side.corner(front.at(-1), 'east', -1);
   side.corner(back[0], 'west', 1);
   side.corner(back.at(-1), 'east', 1);
+
+  // Concrete foundation plinths & water-table drip caps wrapping the lower 34 cm of every exterior ground-floor wall.
+  const plinth = (pieces: readonly Solid[], axis: 'x' | 'z', outDir: 1 | -1) => {
+    const face = axis === 'x' ? outDir * side.s : outDir;
+    for (const p of pieces) {
+      if (p.min[1] > 0.05) continue;
+      if (axis === 'x') {
+        const zf = face > 0 ? p.max[2] : p.min[2];
+        const z0 = Math.min(zf - face * SINK, zf + face * 0.034);
+        const z1 = Math.max(zf - face * SINK, zf + face * 0.034);
+        const c0 = Math.min(zf - face * SINK, zf + face * 0.042);
+        const c1 = Math.max(zf - face * SINK, zf + face * 0.042);
+        b.decorateBox(p, [p.min[0] - 0.02, 0.002, z0], [p.max[0] + 0.02, 0.34, z1], 'foundation');
+        b.decorateBox(p, [p.min[0] - 0.025, 0.31, c0], [p.max[0] + 0.025, 0.365, c1], 'foundation.cap');
+      } else {
+        const xf = face > 0 ? p.max[0] : p.min[0];
+        const x0 = Math.min(xf - face * SINK, xf + face * 0.034);
+        const x1 = Math.max(xf - face * SINK, xf + face * 0.034);
+        const c0 = Math.min(xf - face * SINK, xf + face * 0.042);
+        const c1 = Math.max(xf - face * SINK, xf + face * 0.042);
+        b.decorateBox(p, [x0, 0.002, p.min[2] - 0.02], [x1, 0.34, p.max[2] + 0.02], 'foundation');
+        b.decorateBox(p, [c0, 0.31, p.min[2] - 0.025], [c1, 0.365, p.max[2] + 0.025], 'foundation.cap');
+      }
+    }
+  };
+  plinth(front, 'x', -1);
+  plinth(back, 'x', 1);
+  plinth(east, 'z', 1);
+  plinth(west, 'z', -1);
 
   // Inside stairs to the upper floor, climbing away from the street: painted risers, wooden treads, and a side plastered
   // like the room's walls (each step's long faces are its `edge`); in trim paint the side was a flat off-white sawtooth.
@@ -444,8 +476,12 @@ function buildHouse(side: Side): void {
   // Garage block: the garage at the front, open to the driveway, and a utility room behind it.
   const garageFront = side.wallX(G.d0, G.x0 - h, G.x1 + h, 0, UPPER_FLOOR, 'wood', OUTER, [{ from: -15.5, to: -9.5, bottom: 0, top: 2.4 }], out, 1);
   const garageBack = side.wallX(G.d1, G.x0 - h, G.x1 - h, 0, UPPER_FLOOR, 'wood', OUTER, [door(-12)], out, -1);
-  side.wallD(G.x0, G.d0 + h, G.d1 - h, 0, UPPER_FLOOR, 'wood', OUTER, [glass(23, 24.5)], out, 1);
-  side.wallD(G.x1, G.d0 + h, M.d0 - h, 0, UPPER_FLOOR, 'wood', OUTER, [], out, -1);
+  const garageWest = side.wallD(G.x0, G.d0 + h, G.d1 - h, 0, UPPER_FLOOR, 'wood', OUTER, [glass(23, 24.5)], out, 1);
+  const garageEast = side.wallD(G.x1, G.d0 + h, M.d0 - h, 0, UPPER_FLOOR, 'wood', OUTER, [], out, -1);
+  plinth(garageFront, 'x', -1);
+  plinth(garageBack, 'x', 1);
+  plinth(garageWest, 'z', -1);
+  plinth(garageEast, 'z', 1);
   side.corner(garageFront[0], 'west', -1);
   side.corner(garageFront.at(-1), 'east', -1);
   side.corner(garageBack[0], 'west', 1);
@@ -505,8 +541,13 @@ function buildHouse(side: Side): void {
     side.box(P.x1 - 0.15, 0, P.d0, P.x1, P.top - 0.15, P.d0 + 0.15, 'wood');
   });
   side.paint({ side: 'brick', top: 'soil' }, () => {
-    side.box(3, 0, 10.8, 4.6, 0.8, 11.9, 'brick');
-    side.box(-4.75, 0, 12.2, -1.6, 0.6, 13.6, 'brick');
+    const p1 = side.box(3, 0, 10.8, 4.6, 0.8, 11.9, 'brick');
+    const p2 = side.box(-4.75, 0, 12.2, -1.6, 0.6, 13.6, 'brick');
+    // Concrete coping caps & base trim grounding the brick planters into the yard.
+    for (const planter of [p1, p2]) {
+      b.decorateBox(planter, [planter.min[0] - 0.035, planter.max[1] - 0.06, planter.min[2] - 0.035], [planter.max[0] + 0.035, planter.max[1] + 0.035, planter.max[2] + 0.035], 'foundation.cap');
+      b.decorateBox(planter, [planter.min[0] - 0.025, 0.002, planter.min[2] - 0.025], [planter.max[0] + 0.025, 0.09, planter.max[2] + 0.025], 'foundation');
+    }
   });
 
   // Back deck at the upper floor, with outdoor stairs up from the yard.
@@ -536,7 +577,10 @@ function buildHouse(side: Side): void {
 
   // The yard: an air-conditioning unit behind the garage (a step up to its roof) and a raised bed along the east side.
   side.furnish('ac-unit', -15.5, 0, G.d1 + h, -14.5, 1.2, G.d1 + h + 1, 'metal');
-  side.paint({ side: 'deck', top: 'soil' }, () => side.box(6.2, 0, 17, 7.6, 0.3, 29, 'dirt'));
+  side.paint({ side: 'deck', top: 'soil' }, () => {
+    const bed = side.box(6.2, 0, 17, 7.6, 0.3, 29, 'dirt');
+    b.decorateBox(bed, [bed.min[0] - 0.03, bed.max[1] - 0.05, bed.min[2] - 0.03], [bed.max[0] + 0.03, bed.max[1] + 0.03, bed.max[2] + 0.03], 'curb');
+  });
 }
 
 /** The asphalt cul-de-sac: strips across z that stay inside the circle, the middle ones running on down the street. */
@@ -567,12 +611,31 @@ function buildGround(b: Builder, sides: readonly Side[]): void {
     layers.push({ rect: side.rectD(0, 2, CIRCLE_R, HOUSE.porch.d0), material: 'concrete' }); // front walk
     layers.push({ rect: side.rectD(-15.5, -9.5, 3.5, HOUSE.garage.d0), material: 'concrete' }); // driveway
     layers.push({ rect: side.rectD(8, 90, STREET_HALF, STREET_HALF + 1.5), material: 'concrete' }); // sidewalk
+    // Concrete stair landing pads and back-door aprons so outdoor stairs and doorways sit on poured slabs instead of bare grass.
+    layers.push({ rect: side.rectD(-13.8, -11.6, 33.6, 35.6), material: 'concrete' }); // back deck stair landing pad
+    layers.push({ rect: side.rectD(-4.6, -2.2, HOUSE.main.d1 + OUTER / 2, 33.5), material: 'concrete' }); // back door landing pad
+    layers.push({ rect: side.rectD(-12.8, -10.2, HOUSE.garage.d1 + OUTER / 2, 29.1), material: 'concrete' }); // garage back door pad
   }
   layers.push({ rect: LAWN, material: 'grass' });
   layers.push({ rect: { x0: -90, x1: 90, z0: -90, z1: 90 }, material: 'sand' });
   for (const { rect, material, look: own } of groundTiles(layers)) {
     const look = own ?? GROUND[material];
     b.add([rect.x0, -0.5, rect.z0], [rect.x1, 0, rect.z1], material, look ? { look } : {});
+  }
+  // Low concrete walkway & porch edging curbs (walkable without a step, like the cul-de-sac curb).
+  for (const side of sides) {
+    side.paint('curb', () => {
+      // Front walkway side curbs
+      side.box(-0.14, 0, 8.95, 0, CURB_H, HOUSE.porch.d0, 'concrete');
+      side.box(2.0, 0, 8.95, 2.14, CURB_H, HOUSE.porch.d0, 'concrete');
+      // Front porch front apron border curb (flanking the walk and clear of the brick planter at x=3..4.6, d=10.8..11.9)
+      side.box(HOUSE.porch.x0, 0, HOUSE.porch.d0 - 0.14, -0.14, CURB_H, HOUSE.porch.d0, 'concrete');
+      side.box(2.14, 0, HOUSE.porch.d0 - 0.14, 2.98, CURB_H, HOUSE.porch.d0, 'concrete');
+      side.box(4.62, 0, HOUSE.porch.d0 - 0.14, HOUSE.porch.x1, CURB_H, HOUSE.porch.d0, 'concrete');
+      // Driveway edge curbs
+      side.box(-15.64, 0, 8.4, -15.5, CURB_H, HOUSE.garage.d0 - OUTER / 2, 'concrete');
+      side.box(-9.5, 0, 8.4, -9.36, CURB_H, HOUSE.garage.d0 - OUTER / 2, 'concrete');
+    });
   }
   // A low curb round the cul-de-sac, over the asphalt strips' stepped ends, open where the street leaves.
   const n = 64;

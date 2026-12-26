@@ -1,5 +1,5 @@
 import { INTERMISSION, type ChargeSite, type Material, type NavOptions, type Solid, type SpawnPoint, type Vec3, type Zone } from '@duty-shooter/fps-core';
-import { linearRgb, normalize, type EndingShot, type Finish, type FreightTrain, type Lamp, type Lighting, type Look, type ModelPlacement } from '@duty-shooter/fps-client/surfaces';
+import { linearRgb, normalize, type EndingShot, type Finish, type FreightTrain, type Lamp, type Lighting, type Look, type ModelPlacement, type Stencil } from '@duty-shooter/fps-client/surfaces';
 import { Builder, groundTiles, type Opening, type Rect } from './builder';
 import type { CameraKey, CameraSpot, IndoorZone, MapDefinition } from './definition';
 import { MAP_CATALOGUE } from './catalogue';
@@ -98,6 +98,10 @@ const FINISHES: Readonly<Record<string, Finish>> = {
   road: { family: 'asphalt', color: 0x46484b },
   slab: { family: 'concrete', color: 0xaaa59b, accent: 0x8e8a82 },
   'yard.wall': { family: 'concrete', color: 0xb1aa9d, accent: 0x948e83 },
+  'barrier.weathered': { family: 'concrete', color: 0x9a9387, accent: 0x7c766c },
+  'barrier.cap': { family: 'concrete', color: 0x847e74, accent: 0x6b665e },
+  'barrier.grime': { family: 'concrete', color: 0x56524b, accent: 0x423f3a },
+  'hazmat.id': { family: 'paint', color: 0xe6e1d5, roughness: 0.55 },
   brick: { family: 'brick', color: 0x8c4a36, accent: 0xc9bfae },
   'brick.dark': { family: 'brick', color: 0x6e3b2e, accent: 0xb3a998 },
   plaster: { family: 'plaster', color: 0xd9cfbb },
@@ -251,8 +255,14 @@ function buildGround(b: Builder): void {
 /** The low concrete barrier along the main line (north) and the high wall round the other three sides, each wholly inside the edge. */
 function buildPerimeter(b: Builder): void {
   const t = PERIMETER_T;
+  const north = b.add([-INNER_X - t, 0, -INNER_Z - t], [INNER_X + t, BARRIER_H, -INNER_Z], 'concrete', { look: wallLook('barrier.weathered', 'barrier.weathered') });
+  // Weathered Jersey-barrier base grime skirt, stepped chamfer top coping cap, and precast expansion-joint seams.
+  b.decorateBox(north, [-INNER_X - t - 0.015, 0.005, -INNER_Z - t - 0.02], [INNER_X + t + 0.015, 0.18, -INNER_Z + 0.025], 'barrier.grime');
+  b.decorateBox(north, [-INNER_X - t - 0.02, BARRIER_H - 0.08, -INNER_Z - t - 0.02], [INNER_X + t + 0.02, BARRIER_H + 0.035, -INNER_Z + 0.02], 'barrier.cap');
+  for (let x = -48; x <= 48; x += 6) {
+    b.decorateBox(north, [x - 0.025, 0.02, -INNER_Z - 0.01], [x + 0.025, BARRIER_H - 0.06, -INNER_Z + 0.022], 'barrier.grime');
+  }
   b.paint(wallLook('yard.wall', 'yard.wall'), () => {
-    b.add([-INNER_X - t, 0, -INNER_Z - t], [INNER_X + t, BARRIER_H, -INNER_Z], 'concrete');
     b.add([-INNER_X - t, 0, INNER_Z], [INNER_X + t, WALL_H, INNER_Z + t], 'concrete');
     b.add([-INNER_X - t, 0, -INNER_Z], [-INNER_X, WALL_H, INNER_Z], 'concrete');
     b.add([INNER_X, 0, -INNER_Z], [INNER_X + t, WALL_H, INNER_Z], 'concrete');
@@ -413,9 +423,43 @@ function car(b: Builder, kind: CarKind, x0: number, x1: number, c: number, finis
   if (kind === 'flatbed') return;
   if (kind === 'tank') {
     // A round barrel (modelled) whose collision is three steps: narrow and tall, then wider and lower, each a little shorter than the last.
+    let wideBarrel!: Solid;
     b.model('tank-car', [mid, 0, c], 0, () => {
-      for (const [inset, half, bottom, top] of TANK_STEPS) b.add([x0 + inset, bottom, c - half], [x1 - inset, top, c + half], 'metal', { look: finish });
+      for (const [inset, half, bottom, top] of TANK_STEPS) {
+        const s = b.add([x0 + inset, bottom, c - half], [x1 - inset, top, c + half], 'metal', { look: finish });
+        if (half === 1.4) wideBarrel = s;
+      }
     });
+    // Tank-car silhouette details: top dome hatch + manway rim + catwalk grating, side ladders, end platform rails, and hazmat placards.
+    b.add([mid - 2.3, 3.69, c - 0.42], [mid + 2.3, 3.76, c + 0.42], 'metal', { look: 'steel', blocks: 'bullets' });
+    b.add([mid - 0.85, 3.76, c - 0.55], [mid + 0.85, 4.08, c + 0.55], 'metal', { look: finish, blocks: 'bullets' });
+    b.add([mid - 0.55, 4.08, c - 0.42], [mid + 0.55, 4.2, c + 0.42], 'metal', { look: 'steel', blocks: 'bullets' });
+    // Side ladders (both faces) climbing from deck to top catwalk (rungs sit strictly between stiles so no faces z-fight).
+    for (const side of [-1, 1] as const) {
+      const lz = c + side * 1.42;
+      const z0 = Math.min(lz, lz + side * 0.06);
+      const z1 = Math.max(lz, lz + side * 0.06);
+      for (const lx of [mid + 0.95, mid + 1.45]) {
+        b.add([lx - 0.025, CAR_FLOOR + 0.005, z0], [lx + 0.025, 3.76, z1], 'metal', { look: 'steel', blocks: 'bullets' });
+      }
+      for (let ry = CAR_FLOOR + 0.28; ry <= 3.6; ry += 0.34) {
+        b.add([mid + 0.98, ry, z0 + 0.008], [mid + 1.42, ry + 0.04, z1 - 0.008], 'metal', { look: 'steel', blocks: 'bullets' });
+      }
+      // Hazmat diamond placard + white UN ID plate hugging the wide barrel side.
+      const pz = c + side * 1.4;
+      const p0 = Math.min(pz - side * 0.01, pz + side * 0.036);
+      const p1 = Math.max(pz - side * 0.01, pz + side * 0.036);
+      b.decorateBox(wideBarrel, [mid - 2.35, 2.05, p0], [mid - 1.75, 2.65, p1], 'placard');
+      b.decorateBox(wideBarrel, [mid - 1.55, 2.15, p0], [mid - 0.35, 2.55, p1], 'hazmat.id');
+    }
+    // End safety handrails and corner stanchions at both platforms (rails offset 6 mm thinner in X than stanchions to avoid coplanar faces).
+    for (const endX of [x0 + 0.07, x1 - 0.07]) {
+      for (const sz of [c - 1.38, c - 0.48, c + 0.48, c + 1.38]) {
+        b.add([endX - 0.03, CAR_FLOOR + 0.005, sz - 0.03], [endX + 0.03, CAR_FLOOR + 0.98, sz + 0.03], 'metal', { look: 'steel', blocks: 'bullets' });
+      }
+      b.add([endX - 0.022, CAR_FLOOR + 0.91, c - 1.35], [endX + 0.022, CAR_FLOOR + 0.96, c + 1.35], 'metal', { look: 'steel', blocks: 'bullets' });
+      b.add([endX - 0.022, CAR_FLOOR + 0.48, c - 1.35], [endX + 0.022, CAR_FLOOR + 0.53, c + 1.35], 'metal', { look: 'steel', blocks: 'bullets' });
+    }
     return;
   }
   const doors: Opening[] = kind === 'open' ? [{ from: mid - 1, to: mid + 1, bottom: 0, top: 2.3 }] : [];
@@ -627,7 +671,12 @@ function buildCover(b: Builder): void {
   cabinet(24.4, -26.4);
   sleepers(36, -27.0, -25.8, 1.0);
   sleepers(-36, -21.1, -19.9, 1.0);
-  block(b, -14, -12, -21.2, -19.8, 0.8, 'concrete', 'slab');
+  // Weathered precast Jersey barrier in the long lane (replaces stark white cube).
+  const jersey = block(b, -14, -12, -21.2, -19.8, 0.8, 'concrete', 'barrier.weathered');
+  b.decorateBox(jersey, [-14.03, 0.005, -21.23], [-11.97, 0.18, -19.77], 'barrier.grime');
+  b.decorateBox(jersey, [-14.02, 0.72, -21.22], [-11.98, 0.835, -19.78], 'barrier.cap');
+  b.decorateBox(jersey, [-14.025, 0.48, -21.21], [-13.68, 0.66, -19.79], 'placard');
+  b.decorateBox(jersey, [-12.32, 0.48, -21.21], [-11.975, 0.66, -19.79], 'placard');
   sleepers(8, -21.1, -19.9, 1.2);
   cabinet(30.4, -20.5);
   // South of the long lane.
@@ -758,11 +807,15 @@ function buildWorkshop(b: Builder): void {
  * a pump house, and a loading dock up steps.
  */
 function buildDepot(b: Builder): void {
-  // The front wall, open at the gate.
-  b.paint(wallLook('yard.wall', 'yard.wall'), () => {
-    b.add([26, 0, 11.35], [32, 1.0, 11.65], 'concrete');
-    b.add([35, 0, 11.35], [44, 1.0, 11.65], 'concrete');
-  });
+  // The front wall, open at the gate: weathered precast Jersey-style concrete with base grime and chamfered cap.
+  for (const [wx0, wx1] of [[26, 32], [35, 44]] as const) {
+    const wall = b.add([wx0, 0, 11.35], [wx1, 1.0, 11.65], 'concrete', { look: wallLook('barrier.weathered', 'barrier.weathered') });
+    b.decorateBox(wall, [wx0 - 0.015, 0.005, 11.325], [wx1 + 0.015, 0.18, 11.675], 'barrier.grime');
+    b.decorateBox(wall, [wx0 - 0.02, 0.91, 11.33], [wx1 + 0.02, 1.035, 11.67], 'barrier.cap');
+    for (let sx = wx0 + 3; sx < wx1 - 1; sx += 3) {
+      b.decorateBox(wall, [sx - 0.02, 0.02, 11.33], [sx + 0.02, 0.9, 11.67], 'barrier.grime');
+    }
+  }
   for (const c of DEPOT_TANKS) {
     block(b, 28.5, 37.5, c - 0.8, c + 0.8, 0.6, 'concrete', 'slab');
     // A round tank (modelled) lying on the plinth, whose collision is three steps.
@@ -1041,6 +1094,33 @@ function flyThrough(): CameraKey[] {
   return keys;
 }
 
+/** Stenciled hazmat UN ID markings on both sides of the two tank cars. */
+function tankCarStencils(): Stencil[] {
+  const specs = [
+    { mid: -8, z: TRACKS.rowA, ink: 0xe6e1d5, on: 0x2b2c2e, code: 'UN 1203', sub: 'FLAMMABLE', seed: 1203 },
+    { mid: 11, z: TRACKS.rowB, ink: 0xe6e1d5, on: 0x45494d, code: 'UN 1993', sub: 'DOT-111A', seed: 1993 },
+  ] as const;
+  const out: Stencil[] = [];
+  for (const t of specs) {
+    for (const side of [-1, 1] as const) {
+      out.push({
+        center: [t.mid + 2.55, 2.38, t.z + side * 1.415],
+        yaw: side > 0 ? 0 : Math.PI,
+        width: 1.65,
+        height: 0.72,
+        lines: [
+          { text: t.code, size: 0.26 },
+          { text: t.sub, size: 0.14 },
+        ],
+        ink: t.ink,
+        on: t.on,
+        seed: t.seed + (side > 0 ? 1 : 2),
+      });
+    }
+  }
+  return out;
+}
+
 export function buildSwitchyard(): MapDefinition {
   const b = new Builder();
   buildGround(b);
@@ -1068,6 +1148,7 @@ export function buildSwitchyard(): MapDefinition {
     ramps: [],
     labels: [],
     populationSign: null,
+    stencils: tankCarStencils(),
     lighting: DUSK,
     lamps,
     // Out past the main line, a town on the plain.

@@ -5,6 +5,7 @@ import {
   BufferAttribute,
   BufferGeometry,
   Color,
+  Euler,
   Group,
   InstancedBufferAttribute,
   InstancedMesh,
@@ -242,18 +243,30 @@ async function loadAtlas(url: string): Promise<Texture> {
 
 const matrix = new Matrix4();
 const turn = new Quaternion();
+const euler = new Euler();
 const at = new Vector3();
 const size = new Vector3();
 const tint = new Color();
+
+/** Deterministic -1..1 hash from world coordinates for organic boulder pitch/roll tilt (±10°). */
+function tiltHash(x: number, z: number, salt: number): number {
+  const s = Math.sin(x * 12.9898 + z * 78.233 + salt * 37.719) * 43758.5453;
+  return (s - Math.floor(s)) * 2 - 1;
+}
+
+/** Max pitch/roll tilt (rad, ±10°) applied to natural rock outcrops so boulders never stand uniformly upright. */
+const ROCK_TILT_RAD = 0.175;
 
 /** One model of one kind: an instanced mesh with room for all of the kind's plants. */
 class Level {
   readonly mesh: InstancedMesh;
   readonly #extra: InstancedBufferAttribute;
   readonly #tint: InstancedBufferAttribute;
+  readonly #tilt: boolean;
 
-  constructor(geometry: BufferGeometry, material: Material, plants: number, shadow: boolean) {
+  constructor(geometry: BufferGeometry, material: Material, plants: number, shadow: boolean, tilt = false) {
     const capacity = Math.max(plants, MIN_SLOTS);
+    this.#tilt = tilt;
     // Each level its own geometry object (the kind's attributes are its own), sharing the model's buffers.
     const g = new BufferGeometry();
     for (const [name, a] of Object.entries(geometry.attributes)) g.setAttribute(name, a);
@@ -276,8 +289,18 @@ class Level {
   put(slot: number, data: Float32Array, p: number, sway: number): void {
     const o = p * PLANT_STRIDE;
     at.set(data[o]!, data[o + 1]!, data[o + 2]!);
-    turn.setFromAxisAngle(up, data[o + 3]!);
+    const yaw = data[o + 3]!;
     size.set(data[o + 4]!, data[o + 5]!, data[o + 6]!);
+    if (this.#tilt) {
+      const pitch = tiltHash(at.x, at.z, 1.3) * ROCK_TILT_RAD;
+      const roll = tiltHash(at.x, at.z, 2.7) * ROCK_TILT_RAD;
+      euler.set(pitch, yaw, roll, 'YXZ');
+      turn.setFromEuler(euler);
+      // Sink slightly proportional to tilt so angled boulder bases stay embedded on slopes.
+      at.y -= Math.max(Math.abs(pitch), Math.abs(roll)) * Math.min(size.x, size.z) * 0.45;
+    } else {
+      turn.setFromAxisAngle(up, yaw);
+    }
     this.mesh.setMatrixAt(slot, matrix.compose(at, turn, size));
     const c = data[o + 7]!;
     tint.setRGB(((c >> 16) & 0xff) / 255, ((c >> 8) & 0xff) / 255, (c & 0xff) / 255).convertSRGBToLinear();
@@ -324,8 +347,9 @@ export class KindView {
     this.#reach = kind.thin ? quality.scatterDistance : Math.max(1, quality.scatterDistance);
     // Hard cover and bushes cast shadows near; blades and fronds don't (cheaper, and they'd only speckle the ground).
     const shadow = !kind.thin;
-    this.near = new Level(geometry(kind.asset), material(kind), count, shadow);
-    this.lod = kind.lod ? new Level(geometry(kind.lod), material(kind), count, false) : null;
+    const isRock = kind.asset.startsWith('rock-') || kind.asset.startsWith('rubble-');
+    this.near = new Level(geometry(kind.asset), material(kind), count, shadow, isRock);
+    this.lod = kind.lod ? new Level(geometry(kind.lod), material(kind), count, false, isRock) : null;
     for (let p = 0; p < count; p++) {
       if (!keeps(p, density)) continue;
       const key = KindView.key(kind.instances[p * PLANT_STRIDE]!, kind.instances[p * PLANT_STRIDE + 2]!);
@@ -467,6 +491,7 @@ function buildStaticMeshes(
   indices: readonly number[],
   sway: number,
   shadow: boolean,
+  tilt = false,
 ): InstancedMesh[] {
   const out: InstancedMesh[] = [];
   for (let start = 0; start < indices.length; start += MAX_CHUNK_INSTANCES) {
@@ -491,8 +516,17 @@ function buildStaticMeshes(
       const p = indices[start + slot]!;
       const o = p * PLANT_STRIDE;
       at.set(data[o]!, data[o + 1]!, data[o + 2]!);
-      turn.setFromAxisAngle(up, data[o + 3]!);
+      const yaw = data[o + 3]!;
       size.set(data[o + 4]!, data[o + 5]!, data[o + 6]!);
+      if (tilt) {
+        const pitch = tiltHash(at.x, at.z, 1.3) * ROCK_TILT_RAD;
+        const roll = tiltHash(at.x, at.z, 2.7) * ROCK_TILT_RAD;
+        euler.set(pitch, yaw, roll, 'YXZ');
+        turn.setFromEuler(euler);
+        at.y -= Math.max(Math.abs(pitch), Math.abs(roll)) * Math.min(size.x, size.z) * 0.45;
+      } else {
+        turn.setFromAxisAngle(up, yaw);
+      }
       mesh.setMatrixAt(slot, matrix.compose(at, turn, size));
       const c = data[o + 7]!;
       tint.setRGB(((c >> 16) & 0xff) / 255, ((c >> 8) & 0xff) / 255, (c & 0xff) / 255).convertSRGBToLinear();
@@ -569,6 +603,7 @@ export class TiledKindView {
     const nearGeom = geometry(kind.asset);
     const lodGeom = kind.lod ? geometry(kind.lod) : null;
     const mat = material(kind);
+    const isRock = kind.asset.startsWith('rock-') || kind.asset.startsWith('rubble-');
 
     let singleTile = false;
     if (count > 0 && count <= SINGLE_TILE_LIMIT) {
@@ -659,8 +694,8 @@ export class TiledKindView {
           if (rt.y1 > qy1) qy1 = rt.y1;
           if (rt.z0 < qz0) qz0 = rt.z0;
           if (rt.z1 > qz1) qz1 = rt.z1;
-          const nearMeshes = buildStaticMeshes(nearGeom, mat, kind.instances, rt.indices, kind.sway, this.#shadow);
-          const lodMeshes = lodGeom ? buildStaticMeshes(lodGeom, mat, kind.instances, rt.indices, kind.sway, false) : null;
+          const nearMeshes = buildStaticMeshes(nearGeom, mat, kind.instances, rt.indices, kind.sway, this.#shadow, isRock);
+          const lodMeshes = lodGeom ? buildStaticMeshes(lodGeom, mat, kind.instances, rt.indices, kind.sway, false, isRock) : null;
           for (const m of nearMeshes) {
             this.meshes.push(m);
             if (!this.#firstNear) this.#firstNear = m;
@@ -681,7 +716,7 @@ export class TiledKindView {
         if (qz0 < bz0) bz0 = qz0;
         if (qz1 > bz1) bz1 = qz1;
         for (const idx of quadIndices) blockIndices.push(idx);
-        const quadLod = lodGeom && tiles.length > 1 ? buildStaticMeshes(lodGeom, mat, kind.instances, quadIndices, kind.sway, false) : null;
+        const quadLod = lodGeom && tiles.length > 1 ? buildStaticMeshes(lodGeom, mat, kind.instances, quadIndices, kind.sway, false, isRock) : null;
         if (quadLod) {
           for (const m of quadLod) {
             this.meshes.push(m);
@@ -690,7 +725,7 @@ export class TiledKindView {
         }
         quads.push({ x0: qx0, x1: qx1, y0: qy0, y1: qy1, z0: qz0, z1: qz1, tiles, lodMeshes: quadLod });
       }
-      const blockLod = lodGeom && quads.length > 1 ? buildStaticMeshes(lodGeom, mat, kind.instances, blockIndices, kind.sway, false) : null;
+      const blockLod = lodGeom && quads.length > 1 ? buildStaticMeshes(lodGeom, mat, kind.instances, blockIndices, kind.sway, false, isRock) : null;
       if (blockLod) {
         for (const m of blockLod) {
           this.meshes.push(m);

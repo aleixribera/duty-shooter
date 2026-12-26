@@ -1,5 +1,5 @@
 import type { Material, Terrain } from '@duty-shooter/fps-core';
-import { BRIDGES, CORES, REGION_IDS, regionAt, type RegionId, type RoutePoint } from './zero-island-terrain';
+import { BRIDGES, CORES, REGION_IDS, regionAt, SUMMIT, type RegionId, type RoutePoint } from './zero-island-terrain';
 
 /**
  * Zero Island's hard cover: a deterministic generator that places simple grey
@@ -73,16 +73,44 @@ function seeded(i: number, j: number, salt: number): Random {
 const between = (r: Random, a: number, b: number) => a + (b - a) * r();
 const turn = (r: Random) => TURNS[Math.floor(r() * TURNS.length)]!;
 
-/** A heap of rocks, overlapping so nothing slips between them. */
+/** A clustered outcrop of rocks: a broad anchor boulder flanked by lower, varied shoulder rocks so it reads as natural geology rather than lone loaves. */
 const rocks = (count: number, size: number, tall: number): Template => (r) => {
   const parts: Part[] = [];
-  let [x, z] = [0, 0];
-  for (let i = 0; i < count; i++) {
-    parts.push(['rock', x, z, between(r, 0.7, 1.2) * size, between(r, 0.6, 1) * size, between(r, 0.65, 1.15) * tall, turn(r)]);
-    x += between(r, -0.55, 0.55) * size;
-    z += between(r, -0.55, 0.55) * size;
+  // Anchor boulder: broad, grounded, non-uniform aspect ratio.
+  const anchorW = between(r, 0.92, 1.32) * size;
+  const anchorD = between(r, 0.72, 1.08) * size;
+  const anchorH = between(r, 0.82, 1.16) * tall;
+  parts.push(['rock', 0, 0, anchorW, anchorD, anchorH, turn(r)]);
+  const baseAngle = r() * pi * 2;
+  for (let i = 1; i < count; i++) {
+    // Tightly nestled shoulder/flank boulders with varied low/wide and narrow/spur proportions.
+    const angle = baseAngle + i * 2.15 + between(r, -0.45, 0.45);
+    const dist = between(r, 0.34, 0.56) * size;
+    const dx = Math.cos(angle) * dist;
+    const dz = Math.sin(angle) * dist;
+    const wide = i % 2 === 1;
+    const w = between(r, wide ? 0.68 : 0.48, wide ? 1.02 : 0.78) * size;
+    const d = between(r, wide ? 0.52 : 0.44, wide ? 0.84 : 0.72) * size;
+    const h = between(r, wide ? 0.56 : 0.48, wide ? 0.86 : 0.78) * tall;
+    parts.push(['rock', dx, dz, w, d, h, turn(r)]);
   }
   return parts;
+};
+/** An embedded, stepped alpine rock escarpment: a broad sloped ledge anchored with a lower shoulder outcrop, instead of thin vertical cliff slabs. */
+const escarpment = (length: number, depth: number, tall: number): Template => (r) => {
+  const k = Math.floor(r() * 4);
+  const yaw = TURNS[k]!;
+  const flip = r() < 0.5 ? 1 : -1;
+  const l = between(r, 0.85, 1.15) * length;
+  const d = between(r, 0.9, 1.2) * depth;
+  const [c, s] = [TURN_COS[k]!, TURN_SIN[k]!];
+  const off = l * 0.28;
+  const lat = flip * d * 0.35;
+  return [
+    ['rock', 0, 0, l, d, between(r, 0.78, 1.02) * tall, yaw],
+    ['rock', c * off + s * lat, -s * off + c * lat, l * 0.58, d * 0.85, between(r, 0.52, 0.74) * tall, turn(r)],
+    ['rock', -c * off * 0.85 - s * lat * 0.6, s * off * 0.85 - c * lat * 0.6, l * 0.44, d * 0.75, between(r, 0.44, 0.64) * tall, turn(r)],
+  ];
 };
 const grove = (count: number, spread: number, wide: number, tall: number): Template => (r) =>
   Array.from({ length: count }, (): Part => ['trunk', between(r, -spread, spread), between(r, -spread, spread), wide, wide, between(r, 0.8, 1.2) * tall, turn(r)]);
@@ -135,8 +163,8 @@ const CHARACTER: Readonly<Record<RegionId, Mix>> = {
   'ground-zero': { spacing: 26, table: [[34, rocks(3, 5, 2.8)], [20, corner('wall', 10, 0.9, 2.4)], [12, pylon], [12, shed], [12, single('rock', 12, 3, 2.4)], [10, wreck]] },
   // Canyons and boulders, the mine's sheds and dry-stone walls, burnt-out pickups on the tracks (ticket 18: dense enough to cross under cover).
   'the-dustlands': { spacing: 24, table: [[42, rocks(3, 5.6, 3.4)], [18, single('rock', 3.4, 3.4, 7)], [14, single('rock', 15, 3, 3.2)], [8, corner('wall', 8, 1, 1.5)], [8, shed], [10, wreck]] },
-  // Rock outcrops and pines.
-  'frostbite-peaks': { spacing: 26, table: [[42, rocks(3, 5.4, 3.2)], [28, grove(4, 6, 0.9, 10)], [18, corner('rock', 12, 1.4, 3)], [12, shed]] },
+  // Rock outcrops, embedded alpine escarpments, and pines.
+  'frostbite-peaks': { spacing: 26, table: [[42, rocks(3, 5.4, 3.0)], [28, grove(4, 6, 0.9, 10)], [18, escarpment(11, 3.6, 2.5)], [12, shed]] },
   // Forest.
   'mutant-jungle': { spacing: 22, table: [[62, grove(4, 7, 1.8, 13)], [22, rocks(3, 5, 2.8)], [16, corner('wall', 9, 1.2, 3)]] },
   // Walls, cars and low blocks on the approaches, close-set: a car's model sits lower than a box would (ticket 20).
@@ -270,10 +298,22 @@ function reachOf(parts: readonly Part[]): number {
   return reach;
 }
 
-/** True when ground a player could stand on lies at (x, z), inside the Boundary. */
+/** True when (x, z) lies on the inaccessible Frostbite summit cap or its sheer cliff lip (scenery only). */
+function onSummit(x: number, z: number): boolean {
+  return Math.hypot(x - SUMMIT.x, z - SUMMIT.z) < SUMMIT.cliffTop + 12;
+}
+
+/** True when ground a player could stand on lies at (x, z), inside the Boundary and clear of cliff rims. */
 function dryAt(ground: CoverGround, x: number, z: number): boolean {
   const y = ground.terrain.heightAt(x, z);
-  return y > SHORE && !ground.terrain.steepAt(x, z) && ground.inside(x, z);
+  if (y <= SHORE || ground.terrain.steepAt(x, z) || !ground.inside(x, z) || onSummit(x, z)) return false;
+  // Keep cover rocks back from sheer cliff lips so they never stretch vertically into cliff-teeth.
+  return (
+    !ground.terrain.steepAt(x + 3.5, z) &&
+    !ground.terrain.steepAt(x - 3.5, z) &&
+    !ground.terrain.steepAt(x, z + 3.5) &&
+    !ground.terrain.steepAt(x, z - 3.5)
+  );
 }
 
 /** Twelve bearings round a point. */
@@ -427,7 +467,7 @@ export function placeCover(ground: CoverGround): CoverPiece[] {
   // Any standing place still far from everything gets something of its own, near it.
   for (let z = z0; z <= z1; z += FILL_STEP) {
     for (let x = x0; x <= x1; x += FILL_STEP) {
-      if (!ground.inside(x, z) || AROUND.every(([u, v]) => terrain.steepAt(x + u * 2.5, z + v * 2.5))) continue;
+      if (!ground.inside(x, z) || onSummit(x, z) || AROUND.every(([u, v]) => terrain.steepAt(x + u * 2.5, z + v * 2.5))) continue;
       const y = terrain.heightAt(x, z);
       const wet = y <= SHORE;
       if (placed.near(x, z, wet ? FILL_REACH_SEA : FILL_REACH, y + CHEST) || crestNear(terrain, x, z, FILL_REACH)) continue;

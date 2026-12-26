@@ -255,8 +255,8 @@ const FINGERS = new Vector3(0, -0.03, -0.1);
 const LIFT_SPEED = 2.5;
 /** The limbs and ends `#restOnGround` lifts on each side, each with a way of its own. */
 const LIFTS = 7;
-const HEEL = new Vector3(0, -0.068, 0.07);
-const TOE = new Vector3(0, -0.068, -0.17);
+const HEEL = new Vector3(0, -0.064, 0.058);
+const TOE = new Vector3(0, -0.064, -0.128);
 const ORIGIN = new Vector3();
 /** A clip's joint on the other side of the body, for playing it mirrored. */
 const MIRRORED = Object.fromEntries(JOINTS.map((j) => [j, (j.endsWith('L') ? `${j.slice(0, -1)}R` : j.endsWith('R') ? `${j.slice(0, -1)}L` : j) as Joint])) as Record<Joint, Joint>;
@@ -459,6 +459,7 @@ export class Soldier {
   readonly #materials: MeshStandardNodeMaterial[] = [];
   #body: SkinnedMesh | null = null;
   #phase = 0;
+  #idleTime = 0;
   #strideBlend = 0;
   #flash = 0;
   #pitch = 0;
@@ -471,6 +472,10 @@ export class Soldier {
   #lower = 1;
   #reload = 0;
   #inspect = 0;
+  /** Smoothed terrain slope normal (world space) for grounded hillside stance planting on Zero Island. */
+  #slopeNormal: Vec3 = [0, 1, 0];
+  #slopePitch = 0;
+  #slopeRoll = 0;
   /** How far the soldier is into each clip's pose, eased, 0 to 1. */
   #crawl = 0;
   #revive = 0;
@@ -532,6 +537,11 @@ export class Soldier {
           piece.name = mesh.name;
           piece.position.copy(mesh.position);
           piece.quaternion.copy(mesh.quaternion);
+          // Trim oversized flat canoe/ski boots under ankle joints into compact tactical combat boots.
+          if (to.name === 'ankleL' || to.name === 'ankleR') {
+            piece.scale.set(0.92, 0.96, 0.78);
+            piece.position.z *= 0.78;
+          }
           piece.castShadow = true;
           to.add(piece);
           this.parts.set(mesh.name, piece);
@@ -653,6 +663,11 @@ export class Soldier {
     this.root.rotation.y = p.yaw;
   }
 
+  /** Sets the world-space ground slope normal under this soldier so its stance plants naturally on hillsides. */
+  setSlope(nx: number, ny: number, nz: number): void {
+    this.#slopeNormal = [nx, ny, nz];
+  }
+
   /** Whether the body and the gun in hand cast into the sun's shadow map. */
   castShadows(on: boolean): void {
     if (this.#body) this.#body.castShadow = on;
@@ -671,6 +686,7 @@ export class Soldier {
     this.root.position.set(p.position[0], p.position[1], p.position[2]);
     this.root.rotation.y = p.yaw;
     this.#dt = dt;
+    this.#idleTime += dt;
     const ease = (cur: number, target: number, tau: number) => cur + (target - cur) * (1 - Math.exp(-dt / tau));
     const speed = Math.hypot(p.velocity[0], p.velocity[2]);
     const w = p.weapon;
@@ -682,6 +698,17 @@ export class Soldier {
     this.#pitch = ease(this.#pitch, p.pitch, 0.05);
     this.#ads = ease(this.#ads, w?.ads ?? 0, 0.06);
 
+    // Project ground slope normal into soldier's local frame (facing -Z, right +X) for subtle hillside planting.
+    const [snx, sny, snz] = this.#slopeNormal;
+    const cy = Math.cos(p.yaw);
+    const sy = Math.sin(p.yaw);
+    const localRight = snx * cy - snz * sy;
+    const localBack = snx * sy + snz * cy;
+    const clampSlope = (v: number) => Math.max(-0.2, Math.min(0.2, v));
+    const grounded = 1 - this.#air;
+    this.#slopePitch = ease(this.#slopePitch, clampSlope(Math.atan2(localBack, Math.max(0.5, sny))) * grounded, 0.12);
+    this.#slopeRoll = ease(this.#slopeRoll, clampSlope(-Math.atan2(localRight, Math.max(0.5, sny))) * grounded, 0.12);
+
     // Stride: legs swing with distance travelled.
     const stride = 1.6 - this.#prone * 0.7;
     this.#phase += (speed * dt * Math.PI) / stride;
@@ -689,15 +716,30 @@ export class Soldier {
     this.#strideBlend = ease(this.#strideBlend, targetSwing, 0.12);
     const s = Math.sin(this.#phase) * this.#strideBlend * (0.55 + this.#sprint * 0.35);
 
+    // Grounded athletic combat stance: slight knee bend, staggered footing, bladed hip offset, and subtle idle breathing.
+    const standing = (1 - this.#crouch) * (1 - this.#prone) * (1 - this.#slide) * (1 - this.#air);
+    const idle = standing * (1 - this.#strideBlend);
+    const breath = Math.sin(this.#idleTime * 2.1) * idle;
+
     // Crouch lowers the hips and folds the legs; prone lays the body along its facing, up on the elbows.
     const crouchDrop = this.#crouch * 0.34 + this.#slide * 0.4;
     const prone = this.#prone;
-    b.hips.position.y = 0.86 - crouchDrop - prone * 0.7 + Math.abs(Math.sin(this.#phase)) * this.#strideBlend * 0.018 * (1 - prone);
-    b.hips.rotation.x = -prone * (Math.PI / 2) * 0.98 + this.#slide * 0.5;
-    b.hipL.rotation.x = s + this.#crouch * 1.15 + this.#slide * 1.3 + this.#air * 0.6;
-    b.hipR.rotation.x = -s + this.#crouch * 0.55 + this.#slide * 1.1 + this.#air * 0.2;
-    b.kneeL.rotation.x = -Math.max(0, -s) * 1.2 - this.#crouch * 1.6 - this.#air * 1.1;
-    b.kneeR.rotation.x = -Math.max(0, s) * 1.2 - this.#crouch * 0.9 - this.#slide * 0.3 - this.#air * 0.6;
+    b.hips.position.y =
+      0.86 -
+      0.042 * standing -
+      crouchDrop -
+      prone * 0.7 +
+      breath * 0.003 +
+      Math.abs(Math.sin(this.#phase)) * this.#strideBlend * 0.018 * (1 - prone);
+    b.hips.rotation.set(
+      -prone * (Math.PI / 2) * 0.98 + this.#slide * 0.5 + this.#slopePitch * 0.42 * standing,
+      -0.11 * standing * (1 - this.#sprint),
+      this.#slopeRoll * 0.42 * standing,
+    );
+    b.hipL.rotation.set(s + 0.22 * idle + this.#crouch * 1.15 + this.#slide * 1.3 + this.#air * 0.6, 0, -0.045 * standing);
+    b.hipR.rotation.set(-s - 0.12 * idle + this.#crouch * 0.55 + this.#slide * 1.1 + this.#air * 0.2, 0, 0.055 * standing);
+    b.kneeL.rotation.x = -Math.max(0, -s) * 1.2 - 0.4 * idle - this.#crouch * 1.6 - this.#air * 1.1;
+    b.kneeR.rotation.x = -Math.max(0, s) * 1.2 - 0.24 * idle - this.#crouch * 0.9 - this.#slide * 0.3 - this.#air * 0.6;
     if (prone > 0.01) {
       b.hipL.rotation.x = s * 0.3 * prone + b.hipL.rotation.x * (1 - prone);
       b.hipR.rotation.x = -s * 0.3 * prone + b.hipR.rotation.x * (1 - prone);
@@ -723,9 +765,17 @@ export class Soldier {
         knee.rotation.x += (-bend - knee.rotation.x) * planted;
       }
     }
-    // Boots stay level with the ground; prone, the toes dig in.
-    b.ankleL.rotation.x = -(b.hips.rotation.x + b.hipL.rotation.x + b.kneeL.rotation.x) * (1 - prone);
-    b.ankleR.rotation.x = -(b.hips.rotation.x + b.hipR.rotation.x + b.kneeR.rotation.x) * (1 - prone);
+    // Boots conform to terrain slope when grounded; prone, the toes dig in.
+    b.ankleL.rotation.set(
+      -(b.hips.rotation.x + b.hipL.rotation.x + b.kneeL.rotation.x) * (1 - prone) + this.#slopePitch * 0.58 * standing,
+      0,
+      -b.hipL.rotation.z + this.#slopeRoll * 0.58 * standing,
+    );
+    b.ankleR.rotation.set(
+      -(b.hips.rotation.x + b.hipR.rotation.x + b.kneeR.rotation.x) * (1 - prone) + this.#slopePitch * 0.58 * standing,
+      0,
+      -b.hipR.rotation.z + this.#slopeRoll * 0.58 * standing,
+    );
 
     // The weapon's state: reloading, inspecting, lowered for a sprint, a draw or a holster.
     const hold = this.#gun && this.#gunId ? HOLDS[this.#gunId] : null;
@@ -740,12 +790,22 @@ export class Soldier {
     this.#reload = ease(this.#reload, action === 'reload' ? 1 : 0, 0.1);
     this.#inspect = ease(this.#inspect, action === 'inspect' ? 1 : 0, 0.2);
 
-    // Upper body: aim pitch, sprint lean, the torso bladed behind a long gun with the head turned back to the front.
+    // Upper body: athletic forward combat lean, aim pitch, sprint lean, breathing, slope counter-balance, and subtle idle head scan.
     const aim = this.#pitch * (1 - this.#sprint * 0.8);
-    const twist = hold ? (hold.stock ? -0.52 : -0.12) * (1 - this.#lower * 0.6) * (1 - prone * 0.5) : 0;
-    b.spine.rotation.set(this.#sprint * -0.25 + aim * 0.45 - this.#slide * 0.2 + prone * 0.42, twist, -s * 0.045 * (1 - prone));
+    const twist = hold ? (hold.stock ? -0.44 : -0.1) * (1 - this.#lower * 0.6) * (1 - prone * 0.5) : 0;
+    const combatLean = -0.075 * standing * (1 - this.#sprint);
+    b.spine.rotation.set(
+      this.#sprint * -0.25 + combatLean + breath * 0.014 + aim * 0.45 - this.#slide * 0.2 + prone * 0.42 - this.#slopePitch * 0.34 * standing,
+      twist,
+      -s * 0.045 * (1 - prone) - this.#slopeRoll * 0.34 * standing,
+    );
     const cheek = hold?.stock ? this.#ads * (1 - this.#lower) : 0;
-    b.neck.rotation.set(aim * 0.4 + prone * 1.0 - cheek * 0.22, -twist * 0.85, cheek * 0.2);
+    const headScan = idle * (1 - this.#ads);
+    b.neck.rotation.set(
+      aim * 0.4 + prone * 1.0 - cheek * 0.22 + Math.sin(this.#idleTime * 1.15) * 0.02 * headScan,
+      -twist * 0.85 + Math.sin(this.#idleTime * 0.65) * 0.08 * headScan,
+      cheek * 0.2,
+    );
 
     this.root.updateMatrixWorld(true);
     if (hold) this.#holdGun(hold, p, aim, action, t);

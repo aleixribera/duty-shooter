@@ -142,6 +142,11 @@ const FINISHES: Readonly<Record<string, Finish>> = {
   land: { family: 'sand', color: 0xc0a47c, accent: 0xa98d66 },
   track: { family: 'dirt', color: 0xa68c69, accent: 0x8f775a },
   road: { family: 'asphalt', color: 0x4d4944 },
+  'road.line': { family: 'paint', color: 0xc9b88a, roughness: 0.88 },
+  'road.edge': { family: 'paint', color: 0xd0c9b8, roughness: 0.9 },
+  'road.drift': { family: 'sand', color: 0xc6ac84, accent: 0xae946e },
+  'road.gravel': { family: 'gravel', color: 0x8f8373 },
+  'road.curb': { family: 'concrete', color: 0xaba292, accent: 0x8f8779 },
   pad: { family: 'concrete', color: 0xbdb5a6, accent: 0x9e968a },
   revetment: { family: 'concrete', color: 0xc2b7a4, accent: 0xa2988a },
   bunker: { family: 'concrete', color: 0xaea697, accent: 0x8f887c },
@@ -332,18 +337,76 @@ function buildGround(b: Builder): void {
       const [x0, x1] = span(s, HOUSE.x0 - HOUSE.wall / 2, HOUSE.x1 + HOUSE.wall / 2);
       return { rect: { x0, x1, z0: HOUSE.z0 - HOUSE.wall / 2, z1: HOUSE.z1 + HOUSE.wall / 2 }, material: 'concrete' as Material, look: 'house.floor' };
     }),
-    // The road along the docks, and the concrete aprons the docks and the tanks stand on.
+    // The road along the docks, concrete aprons, and compacted gravel shoulders flanking the asphalt.
     { rect: { x0: -EDGE_X, x1: EDGE_X, z0: 8.5, z1: 11.5 }, material: 'asphalt', look: 'road' },
     { rect: { x0: -14.5, x1: 14.5, z0: 11.5, z1: 20 }, material: 'concrete', look: 'pad' },
     { rect: { x0: -27.5, x1: -16.5, z0: 22, z1: EDGE_Z }, material: 'concrete', look: 'pad' },
     { rect: { x0: 16.5, x1: 27.5, z0: 22, z1: EDGE_Z }, material: 'concrete', look: 'pad' },
+    { rect: { x0: -EDGE_X, x1: EDGE_X, z0: 8.0, z1: 12.0 }, material: 'gravel', look: 'road.gravel' },
     // A vehicle track round the bunker, then the station's sand, then the plain.
     { rect: { x0: -EDGE_X, x1: EDGE_X, z0: -11.5, z1: -8.5 }, material: 'dirt', look: 'track' },
     { rect: { x0: -EDGE_X, x1: EDGE_X, z0: -EDGE_Z, z1: EDGE_Z }, material: 'sand', look: 'yard' },
     { rect: { x0: -200, x1: 200, z0: -160, z1: 120 }, material: 'sand', look: 'land' },
   ];
   for (const { rect, material, look, hole } of groundTiles(layers)) {
-    if (!hole) b.add([rect.x0, -0.5, rect.z0], [rect.x1, 0, rect.z1], material, { look });
+    if (hole) continue;
+    const tile = b.add([rect.x0, -0.5, rect.z0], [rect.x1, 0, rect.z1], material, { look });
+    if (look === 'road') {
+      // Mirrored dashed highway centerline, faded shoulder stripes, and wind-blown sand drifts breaking up the asphalt edge.
+      const clipX = (a: number, c: number): [number, number] | null => {
+        const x0 = Math.max(rect.x0, a);
+        const x1 = Math.min(rect.x1, c);
+        return x1 - x0 > 0.15 ? [x0, x1] : null;
+      };
+      for (const s of [-1, 1] as const) {
+        // Dashed yellow centerline (z = 10.0)
+        for (let d = 1.2; d < 38.5; d += 5.0) {
+          const [a, c] = span(s, d, d + 2.5);
+          const seg = clipX(a, c);
+          if (seg) b.decorateBox(tile, [seg[0], 0.002, 9.93], [seg[1], 0.007, 10.07], 'road.line');
+        }
+        // Faded white shoulder stripes, slightly weathered/broken
+        for (let d = 0.6; d < 39.0; d += 7.4) {
+          const [a, c] = span(s, d, d + 5.8);
+          const seg = clipX(a, c);
+          if (seg) {
+            b.decorateBox(tile, [seg[0], 0.002, 8.63], [seg[1], 0.006, 8.72], 'road.edge');
+            b.decorateBox(tile, [seg[0], 0.002, 11.28], [seg[1], 0.006, 11.37], 'road.edge');
+          }
+        }
+        // Wind-blown sand-drift tongues encroaching over the asphalt borders so the road never reads as sharp black tape.
+        const drifts: readonly (readonly [number, number, number, 'N' | 'S'])[] = [
+          [2.0, 5.4, 0.42, 'N'],
+          [9.2, 13.8, 0.52, 'N'],
+          [18.5, 22.4, 0.38, 'N'],
+          [27.0, 32.5, 0.56, 'N'],
+          [34.8, 38.6, 0.44, 'N'],
+          [15.0, 18.8, 0.46, 'S'],
+          [26.5, 31.2, 0.5, 'S'],
+          [34.0, 38.2, 0.38, 'S'],
+        ];
+        for (const [d0, d1, reach, side] of drifts) {
+          const [a, c] = span(s, d0, d1);
+          const seg = clipX(a, c);
+          if (!seg) continue;
+          const z0 = side === 'N' ? 8.5 : 11.5 - reach;
+          const z1 = side === 'N' ? 8.5 + reach : 11.5;
+          b.decorateBox(tile, [seg[0], 0.004, z0], [seg[1], 0.014, z1], 'road.drift');
+        }
+      }
+    } else if (look === 'road.gravel' && rect.z0 < 8.5) {
+      // Low weathered precast roadside wheel-stop curbs along the north gravel shoulder (mirrored east to west, visual-only within 5 cm).
+      for (const s of [-1, 1] as const) {
+        for (const [d0, d1] of [[4.0, 6.4], [14.6, 17.0], [29.0, 31.4]] as const) {
+          const [a, c] = span(s, d0, d1);
+          const x0 = Math.max(rect.x0, a);
+          const x1 = Math.min(rect.x1, c);
+          if (x1 - x0 > 0.4) {
+            b.decorateBox(tile, [x0, 0.002, 8.16], [x1, 0.046, 8.42], 'road.curb');
+          }
+        }
+      }
+    }
   }
 }
 

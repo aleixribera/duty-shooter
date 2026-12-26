@@ -258,6 +258,7 @@ const _matrix = new Matrix4();
 const _place = new Vector3();
 const _turn = new Quaternion();
 const _scale = new Vector3();
+const _normal = new Vector3();
 const _one = new Vector3(1, 1, 1);
 const UP = new Vector3(0, 1, 0);
 
@@ -325,7 +326,7 @@ class ContactShadows {
     this.#used = 0;
   }
 
-  add(x: number, y: number, z: number, radius: number, opacity: number): void {
+  add(x: number, y: number, z: number, radius: number, opacity: number, nx = 0, ny = 1, nz = 0): void {
     if (opacity <= 0.005) return;
     if (this.#used >= this.mesh.instanceMatrix.count) {
       const parent = this.mesh.parent;
@@ -343,7 +344,13 @@ class ContactShadows {
     }
     _place.set(x, y, z);
     _scale.set(radius, 1, radius);
-    this.mesh.setMatrixAt(this.#used, _matrix.compose(_place, _turn.identity(), _scale));
+    if (ny < 0.999) {
+      _normal.set(nx, ny, nz).normalize();
+      _turn.setFromUnitVectors(UP, _normal);
+    } else {
+      _turn.identity();
+    }
+    this.mesh.setMatrixAt(this.#used, _matrix.compose(_place, _turn, _scale));
     this.#alpha.setX(this.#used, opacity);
     this.#used++;
   }
@@ -721,9 +728,28 @@ export class PlayersView {
       if (!p.alive) continue;
       // The time since this soldier was last posed, so a pose that waited catches up (no more than a moment of it).
       const unposed = Math.min(0.5, (this.#unposed.get(p.id) ?? 0) + dt);
+      // Sample terrain slope normal cheaply (4 bilinear lookups) when grounded on terrain (Zero Island).
+      let nx = 0;
+      let ny = 1;
+      let nz = 0;
+      const terrain = this.#world.terrain;
+      if (terrain && level !== FAR && p.movement !== 'airborne') {
+        const eps = 0.35;
+        const px = p.position[0];
+        const pz = p.position[2];
+        const hx = terrain.heightAt(px + eps, pz) - terrain.heightAt(px - eps, pz);
+        const hz = terrain.heightAt(px, pz + eps) - terrain.heightAt(px, pz - eps);
+        const inv = 1 / Math.hypot(-hx, 2 * eps, -hz);
+        if (2 * eps * inv > 0.72) {
+          nx = -hx * inv;
+          ny = 2 * eps * inv;
+          nz = -hz * inv;
+        }
+      }
       // Mid-range soldiers take turns, so each frame poses about a third of them.
       const pose = level === NEAR || (level === MID && (this.#frame + hashId(p.id)) % SOLDIER_LEVELS.midEvery === 0);
       if (pose) {
+        soldier.setSlope(nx, ny, nz);
         soldier.update(p, unposed);
         this.#unposed.set(p.id, 0);
       } else {
@@ -742,9 +768,14 @@ export class PlayersView {
             [p.position[0], p.position[1] - CONTACT_SHADOW.maxHeight - 0.5, p.position[2]],
           );
           groundY = hit ? hit.point[1] : p.position[1] - CONTACT_SHADOW.maxHeight - 0.5;
+          if (hit && hit.normal[1] > 0.72) {
+            nx = hit.normal[0];
+            ny = hit.normal[1];
+            nz = hit.normal[2];
+          }
         }
         const spec = contactShadowSpec(p.position[1] - groundY, p.stance, Boolean(p.downed));
-        this.#shadows.add(p.position[0], groundY + CONTACT_SHADOW.lift, p.position[2], spec.radius, spec.opacity);
+        this.#shadows.add(p.position[0], groundY + CONTACT_SHADOW.lift, p.position[2], spec.radius, spec.opacity, nx, ny, nz);
       }
     }
     this.#far.end();

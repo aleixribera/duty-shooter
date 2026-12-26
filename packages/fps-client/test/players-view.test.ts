@@ -185,6 +185,7 @@ describe('player presentation', () => {
     view.update([player()], 1 / 60);
     const hip = scene.getObjectByName('shinL')?.parent?.parent;
     expect(hip).toBeDefined();
+    const rest = hip!.rotation.x;
     const angles: number[] = [];
     for (let i = 0; i < 150; i++) {
       const velocity: [number, number, number] = i < 90 ? [0, 0, 3] : [0, 0, 0];
@@ -194,7 +195,7 @@ describe('player presentation', () => {
     expect(Math.max(...angles) - Math.min(...angles)).toBeGreaterThan(0.3);
     const largestStep = Math.max(...angles.slice(1).map((angle, i) => Math.abs(angle - angles[i]!)));
     expect(largestStep).toBeLessThan(0.2);
-    expect(Math.abs(angles.at(-1)!)).toBeLessThan(0.01);
+    expect(Math.abs(angles.at(-1)! - rest)).toBeLessThan(0.01);
     view.dispose();
   });
 

@@ -1,8 +1,9 @@
 import type { AmbientSource } from './map-sound';
 import type { ChargeSite, Material, Solid, TerrainData, Vec3, Zone } from '@duty-shooter/fps-core';
-import { abs, color, float, fract, fwidth, max, min, mix, normalWorld, positionWorld, positionWorldDirection, select, smoothstep, uniform } from 'three/tsl';
+import { abs, attribute, clamp, color, float, fract, fwidth, length, max, min, mix, normalWorld, positionWorld, positionWorldDirection, pow, select, smoothstep, uniform, uv } from 'three/tsl';
 import { Vector2 } from 'three/webgpu';
 import {
+  AdditiveBlending,
   BackSide,
   BoxGeometry,
   BufferAttribute,
@@ -14,12 +15,15 @@ import {
   ExtrudeGeometry,
   FrontSide,
   Group,
+  InstancedBufferAttribute,
+  InstancedMesh,
   Matrix4,
   Mesh,
   MeshBasicNodeMaterial,
   MeshStandardNodeMaterial,
   PlaneGeometry,
   PMREMGenerator,
+  Quaternion,
   Scene,
   SphereGeometry,
   Shape,
@@ -29,7 +33,7 @@ import {
   type WebGPURenderer,
 } from 'three/webgpu';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { atlasUv, GRIME_MARKS, grimeQuads, layoutSurfaces, LIGHTING, SCATTER_FINISHES, scatterModels, type BakeFile, type Decoration, type EndingShot, type Finish, type FreightTrain, type GrimeQuad, type Lighting, type Look, type MapModels, type Plants, type Scatter, type Stencil, type SurfaceLayout } from './surfaces';
+import { atlasUv, GRIME_MARKS, grimeQuads, layoutSurfaces, LIGHTING, SCATTER_FINISHES, scatterModels, type BakeFile, type Decoration, type EndingShot, type Finish, type FreightTrain, type GrimeQuad, type Lamp, type Lighting, type Look, type MapModels, type Plants, type Scatter, type Stencil, type SurfaceLayout } from './surfaces';
 import { cornerCreases, cornerEdges, creaseEdges, openEdges } from './surfaces/edges';
 import { TerrainView } from './terrain-view';
 import { SurfaceBlocks, surfaceBlocks } from './surface-blocks';
@@ -106,6 +110,8 @@ export interface WorldContent {
   readonly train?: FreightTrain | null;
   /** The map's sun and sky (the afternoon if not given). */
   readonly lighting?: Lighting;
+  /** Static lamps on the map (used for dusk sodium ground-pool decals beneath streetlamps). */
+  readonly lamps?: readonly Lamp[];
   /** The map's ambient sound sources (see Ambience). */
   readonly ambience?: readonly AmbientSource[];
   /** Small visual-only fires emitted by the game's effects. */
@@ -306,6 +312,58 @@ const _sunX = new Vector3();
 const _sunY = new Vector3();
 const _sunP = new Vector3();
 const _sunAt = new Vector3();
+
+/**
+ * One static instanced mesh of soft radial ground-pool decals beneath elevated streetlamps & wall lamps,
+ * so dusk/dawn lamps visibly bathe the ground below them in warm light without per-lamp point-light cost.
+ */
+function lampLightPools(lamps: readonly Lamp[]): InstancedMesh | null {
+  const elevated = lamps.filter((l) => l.position[1] >= 2.2);
+  if (elevated.length === 0) return null;
+  const geometry = new PlaneGeometry(2, 2);
+  geometry.rotateX(-Math.PI / 2);
+  const colors = new Float32Array(elevated.length * 3);
+  const poolColorAttr = new InstancedBufferAttribute(colors, 3);
+  geometry.setAttribute('poolColor', poolColorAttr);
+  const material = new MeshBasicNodeMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: AdditiveBlending,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -2,
+  });
+  const radial = clamp(float(1).sub(length(uv().mul(2).sub(1))), float(0), float(1));
+  const falloff = pow(radial, float(2.15));
+  material.colorNode = attribute<'vec3'>('poolColor', 'vec3').mul(falloff);
+  material.opacityNode = falloff;
+  const mesh = new InstancedMesh(geometry, material, elevated.length);
+  mesh.name = 'lamp-light-pools';
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
+  mesh.renderOrder = 1;
+  const m = new Matrix4();
+  const pos = new Vector3();
+  const q = new Quaternion();
+  const sc = new Vector3();
+  for (let i = 0; i < elevated.length; i++) {
+    const l = elevated[i]!;
+    const radius = Math.min(9.5, Math.max(3.6, l.range * 0.42));
+    const gain = Math.min(0.46, Math.max(0.14, (l.intensity / 34) * 0.36));
+    pos.set(l.position[0], 0.025, l.position[2]);
+    sc.set(radius, 1, radius);
+    mesh.setMatrixAt(i, m.compose(pos, q, sc));
+    colors[i * 3] = l.color[0] * gain;
+    colors[i * 3 + 1] = l.color[1] * gain;
+    colors[i * 3 + 2] = l.color[2] * gain;
+  }
+  mesh.instanceMatrix.needsUpdate = true;
+  poolColorAttr.needsUpdate = true;
+  mesh.matrixAutoUpdate = false;
+  mesh.updateMatrix();
+  mesh.computeBoundingSphere();
+  return mesh;
+}
 
 function labelMesh(label: WorldLabel): Mesh {
   const { canvas, ctx } = makeCpuCanvas(64, 128);
@@ -608,6 +666,10 @@ export class WorldView {
       mesh.updateMatrix();
       this.#stencilMaps.push(map);
       this.#root.add(mesh);
+    }
+    if (content.lamps && content.lamps.length > 0) {
+      const pools = lampLightPools(content.lamps);
+      if (pools) this.#root.add(pools);
     }
     const dust = dustMotes(content.indoorZones, this.probes);
     if (dust) this.#root.add(dust);
