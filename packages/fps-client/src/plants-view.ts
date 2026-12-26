@@ -153,6 +153,20 @@ const BUILT_CREASE = 0.7;
 type N = ReturnType<typeof float>;
 type N3 = ReturnType<typeof vec3>;
 
+export type PlantMaterialKind = 'solid' | 'leaf' | 'rock' | 'built';
+
+/** Classifies a plant kind into its material family: only foliage (`'leaf'`) receives backlit subsurface scattering. */
+export function plantMaterialKind(kind: Pick<PlantKind, 'asset' | 'built'>): PlantMaterialKind {
+  if (kind.built) return 'built';
+  if (/^(rock|rubble)-/.test(kind.asset)) return 'rock';
+  return kind.asset.endsWith('-trunk') ? 'solid' : 'leaf';
+}
+
+/** Whether a plant material kind represents backlit-translucent foliage (tree crowns, bushes, grass/ferns — never rocks, trunks, or built structures). */
+export function hasFoliageSss(kind: PlantMaterialKind): boolean {
+  return kind === 'leaf';
+}
+
 /**
  * The plants' materials: their own colours and occlusion, swaying from the
  * ground up, snow on what faces up.
@@ -161,9 +175,10 @@ type N3 = ReturnType<typeof vec3>;
  *   most (triplanar), its mean divided out so their colour stays the tint's.
  * - `solid`: trunks, as their materials colour them.
  * - `leaf`: cards showing the foliage atlas, cut to the leaves' outline,
- *   lit as foliage (see `foliageLit`), their leaves fluttering.
+ *   lit as foliage (see `foliageLit`) with backlit SSS on leaf cards only,
+ *   their leaves fluttering.
  */
-function plantMaterial(kind: 'solid' | 'leaf' | 'rock' | 'built', atlas: Texture | null, rockLayer = ROCK_LAYER, bakedStatic = false): Material {
+function plantMaterial(kind: PlantMaterialKind, atlas: Texture | null, rockLayer = ROCK_LAYER, bakedStatic = false): Material {
   // x: snow, y: the plant's own phase in the wind, z: metres its sway reaches per square metre of the model's height.
   const base = attribute<'vec4'>('plantColor', 'vec4');
   const crease = kind === 'built' ? BUILT_CREASE : CREASE;
@@ -206,13 +221,16 @@ function plantMaterial(kind: 'solid' | 'leaf' | 'rock' | 'built', atlas: Texture
   const up = kind === 'leaf' ? smoothstep(float(0.6), float(0.95), normal.y).mul(extra.x).mul(LEAF_SNOW) : smoothstep(float(0.35), float(0.75), normal.y).mul(extra.x);
   const snow = vec3(SNOW.r, SNOW.g, SNOW.b);
   let m: Material & { positionNode: unknown };
-  if (kind === 'leaf' && atlas) {
+  if (hasFoliageSss(kind) && atlas) {
     const at = uv();
     const leaf = texture(atlas, at);
     const px = at.mul(ATLAS_SIZE);
     const mip = log2(max(max(length(dFdx(px)), length(dFdy(px))), float(1)));
     const alpha = leaf.a.mul(mip.mul(ALPHA_PER_MIP).add(1));
-    m = foliageLit(mix(own.mul(leaf.rgb), snow, up), alpha, normal) as typeof m;
+    // Bark and stems sit on the atlas's opaque white cell (`SOLID_UV`); only leaf/frond/blade cards transmit backlit sun.
+    const onCard = step(float(0.06), distance(at, vec2(SOLID_UV, SOLID_UV)));
+    const translucency = onCard.mul(float(1).sub(up));
+    m = foliageLit(mix(own.mul(leaf.rgb), snow, up), alpha, normal, translucency) as typeof m;
   } else {
     m = openGroundLit(mix(own, snow, up), glow ?? undefined) as typeof m;
   }
@@ -1018,7 +1036,11 @@ export class PlantsView {
     // A rock material per photo layer the rocks wear (ticket 78).
     const rocks = new Map<string, Material>();
     const rock = (layer: string) => rocks.get(layer) ?? rocks.set(layer, plantMaterial('rock', null, layer)).get(layer)!;
-    const material = (k: PlantKind) => (k.built ? materials.built : /^(rock|rubble)-/.test(k.asset) ? rock(k.layer ?? ROCK_LAYER) : materials[k.asset.endsWith('-trunk') ? 'solid' : 'leaf']);
+    const material = (k: PlantKind) => {
+      const kind = plantMaterialKind(k);
+      if (kind === 'rock') return rock(k.layer ?? ROCK_LAYER);
+      return materials[kind];
+    };
     const geometryOf = (k: PlantKind, name: string) => {
       const url = k.url ?? plants.url;
       const key = `${url}#${name}`;

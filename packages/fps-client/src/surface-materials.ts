@@ -12,6 +12,7 @@ import {
   cameraPosition,
   clamp,
   color,
+  cos,
   dot,
   exp,
   float,
@@ -41,6 +42,7 @@ import {
   step,
   texture,
   texture3D,
+  time,
   uniform,
   uv,
   vec2,
@@ -881,10 +883,42 @@ export const OPEN_GROUND_GLINT = {
   skySheen: 0.14,
 } as const;
 
+/** Depth-attenuated animated sunlit water caustics on underwater terrain (stream beds and shallow harbor seabeds). */
+export const WATER_CAUSTICS = {
+  /** Shoreline fade-in band (m below water surface). */
+  shoreFadeIn: [0.02, 0.14] as readonly [number, number],
+  /** Deep-water fade-out band (m below water surface): strongest in 0.05–2.2 m shallows, gone in deep water. */
+  deepFadeOut: [1.6, 3.2] as readonly [number, number],
+  /** Upward normal range so vertical quay walls and steep cliffs don't receive overhead caustics. */
+  normalMinY: 0.25,
+  normalFullY: 0.6,
+  /** Peak additive sunlit caustic intensity (crisp sunlit ripples readable through water reflection without blowing out bloom). */
+  strength: 0.85,
+  /** Warm-cyan sunlight tint refracted through shallow water. */
+  tint: [0.95, 1.06, 1.0] as readonly [number, number, number],
+  /** Distance fade-out (m) so far-off submerged terrain stays calm. */
+  fadeNear: 45,
+  fadeFar: 115,
+} as const;
+
+function smoothstepScalar(edge0: number, edge1: number, x: number): number {
+  const t = Math.min(1, Math.max(0, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+/** Pure scalar depth & normal attenuation weight for underwater terrain caustics (0 on dry land, steep slopes, or deep water). */
+export function causticDepthWeight(depth: number, normalY: number): number {
+  const shallow = smoothstepScalar(WATER_CAUSTICS.shoreFadeIn[0], WATER_CAUSTICS.shoreFadeIn[1], depth);
+  const notDeep = 1 - smoothstepScalar(WATER_CAUSTICS.deepFadeOut[0], WATER_CAUSTICS.deepFadeOut[1], depth);
+  const upward = smoothstepScalar(WATER_CAUSTICS.normalMinY, WATER_CAUSTICS.normalFullY, normalY);
+  return shallow * notDeep * upward;
+}
+
 /**
  * Lights open ground with no bake yet (ticket 10 bakes it): a hemisphere of sky,
  * the sun by its angle, subtle grazing specular/sheen (snow & rock glint vs matte
- * soil/grass), and the realtime shadow near the player.
+ * soil/grass), optional depth-attenuated underwater caustics on terrain, and the
+ * realtime shadow near the player.
  */
 class OpenGroundModel extends LightingModel {
   readonly #albedo: N3;
@@ -893,12 +927,14 @@ class OpenGroundModel extends LightingModel {
   readonly #point = vec3(0, 0, 0).toVar('pointLight');
 
   readonly #glow: N3 | null;
+  readonly #caustics: boolean;
 
-  constructor(albedo: N3, normal: N3 = normalWorld as unknown as N3, glow: N3 | null = null) {
+  constructor(albedo: N3, normal: N3 = normalWorld as unknown as N3, glow: N3 | null = null, caustics = false) {
     super();
     this.#albedo = albedo;
     this.#normal = normal;
     this.#glow = glow;
+    this.#caustics = caustics;
   }
 
   override direct(input: Parameters<LightingModel['direct']>[0]): void {
@@ -936,7 +972,32 @@ class OpenGroundModel extends LightingModel {
     const spec = sunColor.mul(sunVis).mul(pow(max(dot(n, h), float(0)), float(OPEN_GROUND_GLINT.specPower)).mul(glint));
     const grazing = pow(float(1).sub(clamp(dot(n, v), float(0), float(1))), float(OPEN_GROUND_GLINT.grazingPower));
     const sheen = horizonColor.mul(field.open).mul(grazing.mul(glint).mul(OPEN_GROUND_GLINT.skySheen));
-    const lit = this.#albedo.mul(sky.add(sun).add(this.#point)).add(spec).add(sheen);
+    let lit = this.#albedo.mul(sky.add(sun).add(this.#point)).add(spec).add(sheen);
+    if (this.#caustics) {
+      const depth = attribute<'float'>('waterDepth', 'float') as unknown as N;
+      const shallow = smoothstep(float(WATER_CAUSTICS.shoreFadeIn[0]), float(WATER_CAUSTICS.shoreFadeIn[1]), depth);
+      const notDeep = float(1).sub(smoothstep(float(WATER_CAUSTICS.deepFadeOut[0]), float(WATER_CAUSTICS.deepFadeOut[1]), depth));
+      const upward = smoothstep(float(WATER_CAUSTICS.normalMinY), float(WATER_CAUSTICS.normalFullY), wn.y);
+      const dist = length(cameraPosition.sub(positionWorld));
+      const near = float(1).sub(smoothstep(float(WATER_CAUSTICS.fadeNear), float(WATER_CAUSTICS.fadeFar), dist));
+      const mask = shallow.mul(notDeep).mul(upward).mul(near).mul(sunVis).toVar('causticMask') as N;
+      const caustic = vec3(0, 0, 0).toVar('waterCaustic') as N3 & { assign(v: Node): void };
+      If(mask.greaterThan(0.001) as never, () => {
+        const p = positionWorld.xz as unknown as N2;
+        const t = time as unknown as N;
+        const pA = p.mul(1.65).add(vec2(t.mul(0.35), t.mul(0.22)));
+        const u1 = pA.x.add(sin(pA.y.mul(0.9).sub(t.mul(0.45))).mul(0.85));
+        const v1 = pA.y.add(cos(pA.x.mul(0.9).add(t.mul(0.38))).mul(0.85));
+        const c1 = float(1).sub(abs(sin(u1).add(cos(v1))).mul(0.5));
+        const pB = vec2(p.x.mul(0.8).sub(p.y.mul(0.6)), p.x.mul(0.6).add(p.y.mul(0.8))).mul(2.25).add(vec2(t.mul(-0.29), t.mul(0.36)));
+        const u2 = pB.x.add(cos(pB.y.mul(0.95).add(t.mul(0.41))).mul(0.8));
+        const v2 = pB.y.add(sin(pB.x.mul(0.95).sub(t.mul(0.33))).mul(0.8));
+        const c2 = float(1).sub(abs(sin(u2).add(cos(v2))).mul(0.5));
+        const web = pow(max(c1.mul(c2), float(0)), float(2.5));
+        caustic.assign(sunColor.mul(vec3(...WATER_CAUSTICS.tint)).mul(this.#albedo.add(0.16)).mul(web.mul(WATER_CAUSTICS.strength).mul(mask)));
+      });
+      lit = lit.add(caustic);
+    }
     context.outgoingLight.assign(haze((this.#glow ? lit.add(this.#glow) : lit) as N3));
   }
 }
@@ -955,30 +1016,45 @@ export function openGroundLit(albedo: Node, glow?: Node): NodeMaterial {
   return m;
 }
 
-/** How far round a leaf the low sun still reaches (0 a hard terminator), and how much shines through leaves seen against it. */
+/** How far round a leaf the low sun still reaches (0 a hard terminator). */
 const LEAF_WRAP = 0.6;
-const LEAF_TRANSLUCENCY = 0.55;
 /** The least sky light a leaf gets: light scattered through the canopy and off the ground, so the shade under a crown isn't black. */
 const LEAF_SKY_FLOOR = vec3(0.24, 0.25, 0.24);
+
+/** Backlit subsurface scattering on foliage cards: warm golden-green sun transmission through leaves without blowing out bloom. */
+export const FOLIAGE_SSS = {
+  /** View-to-sun alignment sharpness (`pow(saturate(dot(-viewDir, sunDir)), power)`). */
+  power: 3.5,
+  /** Peak transmission strength added on backlit leaves. */
+  strength: 0.62,
+  /** Warm chlorophyll transmission tint applied to the leaf's own albedo. */
+  tint: [1.32, 1.18, 0.48] as readonly [number, number, number],
+  /** Share of backlit transmission that passes through a crown's own shadow-map occlusion. */
+  shadowTransmit: 0.38,
+  /** Share of backlit transmission retained under sky-field canopy occlusion. */
+  fieldFloor: 0.22,
+} as const;
 
 /**
  * Foliage's light (ticket 62): leaves are thin and many, so a crown is lit as
  * the rounded mass it makes (its `normal`, the same from either side of a
  * card) rather than as the cards it's built from. The sun wraps round it, a
- * leaf seen against the sun glows with the light coming through, and the
- * sky's share never falls to nothing, the shade inside a canopy being lit by
- * the leaves around it.
+ * leaf seen against the sun glows with warm golden-green transmitted light
+ * (backlit SSS), and the sky's share never falls to nothing, the shade inside
+ * a canopy being lit by the leaves around it.
  */
 class FoliageModel extends LightingModel {
   readonly #albedo: N3;
   readonly #normal: N3;
+  readonly #translucency: N;
   readonly #mask = float(1).toVar('sunMask');
   readonly #point = vec3(0, 0, 0).toVar('pointLight');
 
-  constructor(albedo: N3, normal: N3) {
+  constructor(albedo: N3, normal: N3, translucency: N) {
     super();
     this.#albedo = albedo;
     this.#normal = normal;
+    this.#translucency = translucency;
   }
 
   override direct(input: Parameters<LightingModel['direct']>[0]): void {
@@ -1002,9 +1078,13 @@ class FoliageModel extends LightingModel {
     const field = skyLight(null);
     const sky = max(mix(vec3(0.16, 0.16, 0.2) as unknown as N3, (light.skyZenith as unknown as N3).mul(1.4).add(0.2), up).mul(field.open), LEAF_SKY_FLOOR);
     const wrapped = max(dot(n, sunDir).add(LEAF_WRAP).div(1 + LEAF_WRAP), float(0));
-    const towardSun = pow(max(dot(normalize(positionWorld.sub(cameraPosition)) as unknown as N3, sunDir), float(0)), float(3));
-    const sun = sunColor.mul(wrapped.add(towardSun.mul(LEAF_TRANSLUCENCY)).mul(this.#mask).mul(field.sun));
-    context.outgoingLight.assign(haze(this.#albedo.mul(sky.add(sun).add(this.#point)) as N3));
+    const directSun = sunColor.mul(wrapped.mul(this.#mask).mul(field.sun));
+    // Warm backlit sun-transmission through thin leaves: survives partial self-shadowing so backlit crowns glow warmly instead of turning into dark silhouettes.
+    const viewRay = normalize(positionWorld.sub(cameraPosition)) as unknown as N3;
+    const backlit = pow(clamp(dot(viewRay, sunDir), float(0), float(1)), float(FOLIAGE_SSS.power));
+    const transmitShadow = mix(float(FOLIAGE_SSS.shadowTransmit), float(1), this.#mask).mul(mix(float(FOLIAGE_SSS.fieldFloor), float(1), field.sun));
+    const sss = this.#albedo.mul(vec3(...FOLIAGE_SSS.tint)).mul(sunColor).mul(backlit.mul(FOLIAGE_SSS.strength).mul(transmitShadow).mul(this.#translucency));
+    context.outgoingLight.assign(haze(this.#albedo.mul(sky.add(directSun).add(this.#point)).add(sss) as N3));
   }
 }
 
@@ -1012,10 +1092,11 @@ class FoliageModel extends LightingModel {
  * A material for alpha-tested foliage cards: `albedo` lit as foliage (see
  * `FoliageModel`) by `normal`, a world normal that doesn't turn over on a
  * card's back, cut where `alpha` is under a half. Drawn from both sides.
+ * `translucency` masks backlit SSS (1 on leaf cards, 0 on bark/stems).
  */
-export function foliageLit(albedo: Node, alpha: Node, normal: Node): NodeMaterial {
+export function foliageLit(albedo: Node, alpha: Node, normal: Node, translucency: Node = float(1) as unknown as Node): NodeMaterial {
   const a = albedo as unknown as N3;
-  const m = new SurfaceMaterial(() => new FoliageModel(a, normal as unknown as N3));
+  const m = new SurfaceMaterial(() => new FoliageModel(a, normal as unknown as N3, translucency as unknown as N));
   m.colorNode = vec4(a, alpha as unknown as N);
   m.alphaTest = 0.5;
   m.side = DoubleSide;
@@ -1033,7 +1114,7 @@ export function terrainMaterial(colors: TerrainColors): NodeMaterial {
   const fine = mx_noise_float(positionWorld.xz.mul(0.7) as never) as unknown as N;
   if (colors.layered) return layeredGround(colors, paint, coarse);
   const a = mix(color(BARE_ROCK) as unknown as N3, paint, steep).mul(coarse.mul(0.14).add(fine.mul(0.08)).add(1)) as N3;
-  const m = new SurfaceMaterial(() => new OpenGroundModel(a));
+  const m = new SurfaceMaterial(() => new OpenGroundModel(a, normalWorld as unknown as N3, null, true));
   m.colorNode = vec4(a, 1);
   return m;
 }
@@ -1087,7 +1168,7 @@ function layeredGround(colors: TerrainColors, paint: N3, coarse: N): NodeMateria
   const rockTint = (color(BARE_ROCK) as unknown as N3).div(vec3(...GROUND_LAYERS[cliff]!.mean)) as N3;
   const albedo = property('vec3', 'groundAlbedo') as unknown as N3 & { assign(v: Node): void };
   const normal = property('vec3', 'groundNormal') as unknown as N3 & { assign(v: Node): void };
-  const m = new SurfaceMaterial(() => new OpenGroundModel(albedo, normal));
+  const m = new SurfaceMaterial(() => new OpenGroundModel(albedo, normal, null, true));
   // The photos are read only where the ground is flat enough to show them, the cliff only where it is steep enough, and a
   // hexagon only where it weighs anything: open ground skips the cliff's two reads, and most of its pixels a hexagon or two.
   // Every read in a branch takes its gradients from outside it, where they are legal.

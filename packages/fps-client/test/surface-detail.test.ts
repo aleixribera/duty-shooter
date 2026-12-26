@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { box } from '@duty-shooter/fps-core';
 import { GRIME_MARKS, MOST_GRIME, SCATTER_FINISHES, grimeQuads, layoutSurfaces, scatterPlacements, type Scatter, type SurfaceSpec } from '@duty-shooter/fps-client/surfaces';
 import { cornerCreases, cornerEdges, creaseEdges, openEdges } from '../src/surfaces/edges';
-import { AERIAL_VISTA, OPEN_GROUND_GLINT } from '../src/surface-materials';
+import { AERIAL_VISTA, causticDepthWeight, FOLIAGE_SSS, OPEN_GROUND_GLINT, WATER_CAUSTICS } from '../src/surface-materials';
 
 const finishes = { dirt: { family: 'dirt', color: 0xb9925f }, road: { family: 'asphalt', color: 0x746e61 }, wall: { family: 'plaster', color: 0xcccccc } } as const;
 const spec = (looks: SurfaceSpec['looks']): SurfaceSpec => ({ finishes, looks, decorations: [], indoor: [] });
@@ -178,5 +178,43 @@ describe('open-ground glint and aerial vista invariants', () => {
     expect(AERIAL_VISTA.far).toBeGreaterThan(AERIAL_VISTA.near);
     expect(AERIAL_VISTA.blueShift).toBeGreaterThan(0.2);
     expect(AERIAL_VISTA.maxHaze).toBeLessThan(0.95);
+  });
+});
+
+describe('foliage SSS and underwater water caustics', () => {
+  it('keeps foliage SSS warm golden-green, directional, and subtle enough not to blow out bloom', () => {
+    expect(FOLIAGE_SSS.power).toBeGreaterThanOrEqual(3);
+    expect(FOLIAGE_SSS.power).toBeLessThanOrEqual(4);
+    expect(FOLIAGE_SSS.strength).toBeGreaterThan(0.2);
+    expect(FOLIAGE_SSS.strength).toBeLessThan(1.0);
+    // Warm golden-green chlorophyll transmission: red and green dominate blue.
+    expect(FOLIAGE_SSS.tint[0]).toBeGreaterThan(FOLIAGE_SSS.tint[2]);
+    expect(FOLIAGE_SSS.tint[1]).toBeGreaterThan(FOLIAGE_SSS.tint[2]);
+    // Backlit crowns transmit light even when self-shadowed.
+    expect(FOLIAGE_SSS.shadowTransmit).toBeGreaterThan(0.15);
+    expect(FOLIAGE_SSS.shadowTransmit).toBeLessThan(0.7);
+  });
+
+  it('attenuates underwater caustics smoothly at shoreline, peaks in shallow water (0.05–2.2 m), and vanishes in deep water or on steep walls', () => {
+    // Dry land: zero caustics.
+    expect(causticDepthWeight(-1, 1)).toBe(0);
+    expect(causticDepthWeight(0, 1)).toBe(0);
+    // Gentle shoreline fade-in around 0.05 m.
+    const shore = causticDepthWeight(0.05, 1);
+    expect(shore).toBeGreaterThan(0);
+    expect(shore).toBeLessThan(0.5);
+    // Peak in shallow stream bed (0.65 m) and shallow harbor seabed (1.2 m).
+    expect(causticDepthWeight(0.65, 1)).toBe(1);
+    expect(causticDepthWeight(1.2, 1)).toBe(1);
+    // Still active at 2.2 m, then fading out smoothly into deep water.
+    const midDeep = causticDepthWeight(2.2, 1);
+    expect(midDeep).toBeGreaterThan(0.4);
+    expect(midDeep).toBeLessThan(0.95);
+    expect(causticDepthWeight(3.5, 1)).toBe(0);
+    // Steep underwater walls (normalY <= 0.25) receive no overhead caustics.
+    expect(causticDepthWeight(0.65, 0.25)).toBe(0);
+    expect(causticDepthWeight(0.65, 0.1)).toBe(0);
+    expect(causticDepthWeight(0.65, 0.45)).toBeGreaterThan(0.4);
+    expect(WATER_CAUSTICS.strength).toBeLessThan(1.0);
   });
 });

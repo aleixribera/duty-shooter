@@ -77,6 +77,7 @@ function geometry(m: TerrainMesh): BufferGeometry {
   const g = new BufferGeometry();
   g.setAttribute('position', new BufferAttribute(m.positions, 3));
   g.setAttribute('normal', new BufferAttribute(m.normals, 3));
+  if (m.waterDepth) g.setAttribute('waterDepth', new BufferAttribute(m.waterDepth, 1));
   g.setIndex(new BufferAttribute(m.index, 1));
   g.computeBoundingSphere();
   return g;

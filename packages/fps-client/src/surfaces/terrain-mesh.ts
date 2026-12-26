@@ -23,6 +23,8 @@ export interface TerrainMesh {
   readonly positions: Float32Array;
   /** x, y, z per vertex. */
   readonly normals: Float32Array;
+  /** Signed water depth (m: positive underwater, negative on dry land) per vertex, on terrain chunks. */
+  readonly waterDepth?: Float32Array;
   readonly index: Uint32Array;
 }
 
@@ -67,15 +69,21 @@ export function terrainChunkMesh(data: TerrainData, chunkX: number, chunkZ: numb
   const count = nx * nz + 2 * (nx + nz);
   const positions = new Float32Array(count * 3);
   const normals = new Float32Array(count * 3);
+  const waterDepth = new Float32Array(count);
   const index = new Uint32Array(((nx - 1) * (nz - 1) + 2 * (nx - 1 + nz - 1)) * 6);
 
   const height = (i: number, j: number) => heights[Math.min(rows, Math.max(0, j)) * stride + Math.min(columns, Math.max(0, i))]!;
+  const waterAt = data.water
+    ? (i: number, j: number) => data.water![Math.min(rows, Math.max(0, j)) * stride + Math.min(columns, Math.max(0, i))]!
+    : () => 0;
   let v = 0;
   const vertex = (i: number, j: number, drop: number): number => {
     const s = v * 3;
+    const h = height(i, j);
     positions[s] = origin[0] + i * cell;
-    positions[s + 1] = height(i, j) - drop;
+    positions[s + 1] = h - drop;
     positions[s + 2] = origin[1] + j * cell;
+    waterDepth[v] = waterAt(i, j) - h;
     const dx = height(i - step, j) - height(i + step, j);
     const dz = height(i, j - step) - height(i, j + step);
     const dy = 2 * step * cell;
@@ -130,7 +138,7 @@ export function terrainChunkMesh(data: TerrainData, chunkX: number, chunkZ: numb
   skirt((k) => [xs[0]!, zs[k]!, k * nx], nz, true);
   skirt((k) => [xs[nx - 1]!, zs[k]!, k * nx + nx - 1], nz, false);
 
-  return { positions, normals, index };
+  return { positions, normals, waterDepth, index };
 }
 
 /**

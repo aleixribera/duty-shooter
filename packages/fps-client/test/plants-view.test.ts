@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BufferAttribute, BufferGeometry, MeshBasicNodeMaterial, StaticDrawUsage } from 'three/webgpu';
-import { KindView, MIN_SLOTS, TiledKindView } from '../src/plants-view';
+import { hasFoliageSss, KindView, MIN_SLOTS, plantMaterialKind, TiledKindView } from '../src/plants-view';
 import { PLANT_STRIDE, type PlantKind } from '../src/surfaces';
 
 /** Plants in a row along x, one every `step` m from the origin. */
@@ -181,5 +181,28 @@ describe('plants view: tiled static chunks', () => {
     const drawnCulled = rock.drawn;
     expect(drawnCulled).toBeLessThan(drawnAll);
     expect(drawnCulled).toBeGreaterThan(0);
+  });
+});
+
+describe('plants view: foliage SSS gating', () => {
+  it('enables backlit SSS only on foliage (tree crowns, bushes, grass, ferns) and never on rocks, trunks, or built structures', () => {
+    for (const asset of ['pine-a', 'oak-a', 'bush-leafy', 'juniper', 'fern-a', 'grass-a', 'palm-a']) {
+      const kind = plantMaterialKind({ asset });
+      expect(kind).toBe('leaf');
+      expect(hasFoliageSss(kind)).toBe(true);
+    }
+    for (const asset of ['rock-a', 'rubble-b']) {
+      const kind = plantMaterialKind({ asset });
+      expect(kind).toBe('rock');
+      expect(hasFoliageSss(kind)).toBe(false);
+    }
+    for (const asset of ['pine-a-trunk', 'oak-a-trunk']) {
+      const kind = plantMaterialKind({ asset });
+      expect(kind).toBe('solid');
+      expect(hasFoliageSss(kind)).toBe(false);
+    }
+    const built = plantMaterialKind({ asset: 'dl-shack', built: true });
+    expect(built).toBe('built');
+    expect(hasFoliageSss(built)).toBe(false);
   });
 });

@@ -101,6 +101,16 @@ describe('terrain chunks', () => {
     expect(mesh.normals[v * 3 + 1]!).toBeCloseTo(0.8944, 3);
     expect(mesh.normals[v * 3 + 2]!).toBeCloseTo(0, 5);
   });
+
+  it('records signed water depth per vertex: positive underwater, negative on dry land', () => {
+    const mesh = terrainChunkMesh(data, 0, 0, 1);
+    expect(mesh.waterDepth).toBeDefined();
+    // Column i = 12 has water = 6 and terrain height <= 6, so waterDepth >= 0; column i = 0 has water = -50, so waterDepth < 0.
+    const dryIdx = 0;
+    const wetIdx = 12;
+    expect(mesh.waterDepth![dryIdx]!).toBeLessThan(-10);
+    expect(mesh.waterDepth![wetIdx]!).toBeGreaterThanOrEqual(0);
+  });
 });
 
 describe('choosing a chunk detail', () => {
