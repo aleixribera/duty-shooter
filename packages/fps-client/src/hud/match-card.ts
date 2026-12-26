@@ -37,15 +37,18 @@ export interface CardIsland {
 export const MATCH_CARD_CSS = `
 .ds-card { position: absolute; left: 50%; top: calc(48px + var(--ds-safe-t)); transform: translateX(-50%); width: min(980px, calc(100vw - 112px)); display: none; grid-template-columns: minmax(0, 1fr) auto; gap: 0; background: var(--ds-scrim); border: 1px solid var(--ds-line); animation: ds-in var(--ds-slow) var(--ds-ease); font-variant-numeric: tabular-nums; }
 .ds-card.on { display: grid; }
+.ds-card.won { border-color: var(--ds-light-edge); background: var(--ds-plate-lit); }
 .ds-card .facts { display: flex; flex-direction: column; gap: 18px; padding: 28px 32px; min-width: 0; }
 /* The facts proper lay out as the column's own rows; the XP strip and the line with the clock are drawn apart from them. */
 .ds-card .top { display: contents; }
 .ds-card .ds-gain:empty { display: none; }
 .ds-card .ds-gain { padding-top: 16px; border-top: 1px solid var(--ds-line); }
 .ds-card .what { font-size: var(--ds-type-small); font-weight: 700; letter-spacing: 0.18em; text-transform: uppercase; color: var(--ds-text-2); }
-.ds-card .what.won { color: var(--ds-light); }
+.ds-card .what.won { color: var(--ds-light); text-shadow: 0 0 22px var(--ds-light-glow); animation: ds-lit-reveal 420ms var(--ds-ease); }
 .ds-card .place { display: flex; align-items: baseline; gap: 14px; }
 .ds-card .place b { font-family: var(--ds-font-display); font-size: var(--ds-type-display); line-height: 0.9; font-weight: 700; letter-spacing: 0.01em; text-transform: uppercase; }
+.ds-card.won .place b { color: var(--ds-light); text-shadow: 0 0 22px var(--ds-light-glow); animation: ds-lit-reveal 420ms var(--ds-ease); }
+@media (prefers-reduced-motion: reduce) { .ds-card .what.won, .ds-card.won .place b { animation: none; } }
 .ds-card .place span { font-size: var(--ds-type-body); color: var(--ds-text-2); }
 .ds-card .winners { font-size: var(--ds-type-body); color: var(--ds-text-2); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ds-card .winners b { color: var(--ds-text); font-weight: 700; }
@@ -142,6 +145,7 @@ export class MatchCardView {
 
   update(s: MatchCardState | null, equip?: { readonly equipped: ReadonlySet<WeaponId> }): void {
     this.#root.classList.toggle('on', s !== null);
+    this.#root.classList.toggle('won', s !== null && s.card.place === 1);
     if (!s) {
       this.#drawn = null;
       return;

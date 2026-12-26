@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { STATS, type SmokeCloud } from '@duty-shooter/fps-core';
+import { smokePuffProfile } from '../src/effects';
 import { DAMAGE_ARC_DECAY_S, DAMAGE_ARC_LIFE_S, DAMAGE_ARC_POP_S, blindRecovery, damageArcStyle } from '../src/hud/hud';
+import { smokeVeilStrength } from '../src/pipeline';
 import { WeaponMotion } from '../src/viewmodel/motion';
 
 describe('severity-scaled directional damage arcs', () => {
@@ -91,5 +94,42 @@ describe('tactile weapon spring-overshoot settle', () => {
     const off = new WeaponMotion();
     off.punch(0.14, 0.22, -0.24);
     expect(off.update(baseInput(0, 0)).r[2]).toBe(0);
+  });
+});
+
+describe('two-stage volumetric smoke plume and inside-smoke veil', () => {
+  it('separates darker dense inner core puffs from brighter sun-rimmed outer billows with upward curl', () => {
+    const core = smokePuffProfile('core', 1, false);
+    const outer = smokePuffProfile('outer', 1, false);
+
+    // Core is darker, denser, more shaded, and heavier; outer is brighter, sun-lit, and curls upward.
+    expect(core.hex).toBeLessThan(outer.hex);
+    expect(core.alpha).toBeGreaterThan(outer.alpha);
+    expect(core.sunScale).toBeLessThan(outer.sunScale);
+    expect(core.size).toBeGreaterThan(outer.size);
+    expect(outer.upward).toBeGreaterThan(core.upward);
+    expect(outer.buoyancy).toBeLessThan(core.buoyancy);
+    expect(outer.grow).toBeGreaterThan(core.grow);
+  });
+
+  it('fades the inside-smoke veil smoothly from 0 outside the edge to peak inside the core and clears on fade-out', () => {
+    const cloud: SmokeCloud = { id: 1, at: [0, 0, 0], popped: 0 };
+    const tFull = STATS.tactical.smoke.rise.value + 1;
+    const rx = STATS.tactical.smoke.width.value / 2;
+    const midY = STATS.tactical.smoke.height.value * 0.5;
+
+    const far = smokeVeilStrength([rx * 1.4, midY, 0], [cloud], tFull);
+    const edge = smokeVeilStrength([rx * 0.95, midY, 0], [cloud], tFull);
+    const inner = smokeVeilStrength([rx * 0.4, midY, 0], [cloud], tFull);
+    const center = smokeVeilStrength([0, midY, 0], [cloud], tFull);
+    const expired = smokeVeilStrength([0, midY, 0], [cloud], STATS.tactical.smoke.life.value + 1);
+
+    expect(far).toBe(0);
+    expect(edge).toBeGreaterThan(0);
+    expect(edge).toBeLessThan(inner);
+    expect(inner).toBeCloseTo(center, 4);
+    expect(center).toBeGreaterThan(0.8);
+    expect(center).toBeLessThan(1);
+    expect(expired).toBe(0);
   });
 });

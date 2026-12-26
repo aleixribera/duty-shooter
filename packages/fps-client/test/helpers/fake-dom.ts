@@ -10,6 +10,13 @@ export class FakeElement {
   innerHTML = '';
   hidden = false;
   readonly children: FakeElement[] = [];
+  readonly childNodes: FakeElement[] = [];
+  get content(): { readonly childNodes: FakeElement[] } {
+    return { childNodes: [] };
+  }
+  getBoundingClientRect(): { top: number; right: number; bottom: number; left: number; width: number; height: number } {
+    return { top: 0, right: 0, bottom: 0, left: 0, width: 0, height: 0 };
+  }
   readonly style: Record<string, string> & { setProperty(name: string, value: string): void } = Object.assign(Object.create(null) as Record<string, string>, {
     setProperty(this: Record<string, string>, name: string, value: string) {
       this[name] = value;

@@ -177,7 +177,19 @@ const CSS = `
 .ds-match .clock.low { color: var(--ds-alert); text-shadow: none; }
 /* While the opening countdown runs, its number is the lit figure and the clock rests; the clock lighting is the "go". */
 .ds-match.counting .clock { color: var(--ds-text); text-shadow: none; }
-.ds-round h2.count { color: var(--ds-light); text-shadow: 0 0 22px var(--ds-light-glow); }
+.ds-round.counting { --ds-edge: var(--ds-light-half); }
+.ds-round h2.count { color: var(--ds-light); text-shadow: 0 0 22px var(--ds-light-glow); animation: ds-lit-tick 340ms var(--ds-ease); }
+@keyframes ds-lit-tick { from { filter: brightness(2.2); } to { filter: brightness(1); } }
+@keyframes ds-lit-reveal { from { opacity: 0; filter: brightness(2.4); } to { opacity: 1; filter: brightness(1); } }
+/* Final-kill / clutch / streak climax banner: one Backlit plate clear of the crosshair, returns to low light after 2.2 s. */
+.ds-climax { position: absolute; left: 50%; top: calc(114px + var(--ds-safe-t)); transform: translateX(-50%); --ds-ch: 10px; padding: 10px 24px 11px; text-align: center; pointer-events: none; display: none; }
+.ds-climax.on { display: block; }
+.ds-climax b { display: block; font-family: var(--ds-font-display); font-size: var(--ds-type-heading); line-height: 1.05; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ds-light); text-shadow: 0 0 22px var(--ds-light-glow); }
+.ds-climax small { display: block; margin-top: 2px; font-size: var(--ds-type-small); color: var(--ds-text-2); letter-spacing: 0.04em; }
+.ds-hud.boarded .ds-climax { visibility: hidden; }
+@media (prefers-reduced-motion: reduce) {
+  .ds-round h2.count, .ds-end h2 { animation: none; }
+}
 .ds-match .sub { font-size: var(--ds-type-small); color: var(--ds-text-2); margin-top: 3px; white-space: nowrap; text-transform: uppercase; letter-spacing: 0.08em; }
 .ds-match > .roster { flex-direction: row; gap: 4px; padding: 6px 8px; }
 .ds-match > .roster.l { flex-direction: row-reverse; }
@@ -248,11 +260,11 @@ const CSS = `
 .ds-board tr.you td:first-child { box-shadow: inset 1px 1px 0 var(--ds-text-2), inset 0 -1px 0 var(--ds-text-2); }
 .ds-board tr.you td:last-child { box-shadow: inset -1px 1px 0 var(--ds-text-2), inset 0 -1px 0 var(--ds-text-2); }
 .ds-board .ping { color: var(--ds-text-2); }
-.ds-end { position: absolute; left: 50%; top: calc(56px + var(--ds-safe-t)); transform: translateX(-50%); width: min(880px, calc(100vw - 112px)); text-align: center; display: none; animation: ds-in 160ms ease-out; }
-/* The result heads the panel on its plate: over the sky and the cloud it measured 1.2:1. */
+.ds-end { position: absolute; left: 50%; top: calc(56px + var(--ds-safe-t)); transform: translateX(-50%); width: min(880px, calc(100vw - 112px)); text-align: center; display: none; animation: ds-in 320ms var(--ds-ease); }
+/* The result heads the panel on its plate: Victory lights the plate with --ds-plate-lit; Defeat stays restrained graphite. */
 .ds-end .head { margin: 0 auto 6px; width: min(840px, 100%); padding-top: 12px; }
 .ds-end .head .mvp.ds-plate { --ds-edge: transparent; --ds-fill: transparent; margin-bottom: 0; border-top: 1px solid var(--ds-line); }
-.ds-end h2 { margin: 4px 0 14px; font-family: var(--ds-font-display); font-size: var(--ds-type-title); line-height: 1; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ds-light); text-shadow: 0 0 22px var(--ds-light-glow); }
+.ds-end h2 { margin: 4px 0 14px; font-family: var(--ds-font-display); font-size: var(--ds-type-title); line-height: 1; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ds-light); text-shadow: 0 0 22px var(--ds-light-glow); animation: ds-lit-reveal 420ms var(--ds-ease); }
 /* The result is lit whoever won: a team's win says its name and mark in the light (DESIGN.md, Match end panel). */
 .ds-end h2 [class^='ds-t'] { color: inherit; }
 /* The MVP: one line on its own plate, set on top of yours. */
@@ -320,6 +332,22 @@ const CSS = `
 /* A phone: the toast runs the width, two lines at most, and the recap stands above it rather than under it. */
 @media (max-width: 640px) { .ds-toast { bottom: calc(164px + var(--ds-safe-b)); width: calc(100vw - 24px); padding: 8px 12px 8px 16px; font-size: var(--ds-type-body); } }
 `;
+
+/** Backlit climax banner copy for streak milestones, clutch rounds, and final-kill / match-point moments. */
+export type ClimaxReason = 'streak5' | 'streak10' | 'clutch' | 'finalKill';
+
+export function climaxBannerFor(reason: ClimaxReason): { readonly title: string; readonly detail: string } {
+  switch (reason) {
+    case 'streak5':
+      return { title: '5 Kill Streak', detail: 'Unstoppable' };
+    case 'streak10':
+      return { title: '10 Kill Streak', detail: 'Relentless' };
+    case 'clutch':
+      return { title: 'Clutch Victory', detail: 'Last standing' };
+    case 'finalKill':
+      return { title: 'Match Point', detail: 'One kill to win' };
+  }
+}
 
 export interface HudState {
   readonly self: PlayerOutput | null;
@@ -663,6 +691,7 @@ export class Hud {
   readonly #action: HTMLDivElement;
   readonly #revive: HTMLDivElement;
   readonly #round: HTMLDivElement;
+  readonly #climax: HTMLDivElement;
   readonly #chargeMarkers = new Map<string, HTMLDivElement>();
   /** Called when a vote button is pressed. */
   onVote: ((mode: ModeId) => void) | null = null;
@@ -680,6 +709,7 @@ export class Hud {
   #toastTime = 0;
   /** How long the toast up now has been (s). */
   #toastAge = 0;
+  #climaxTime = 0;
   #slotTaken = false;
   /** A notice waiting for the toast's place (`notice`). */
   #notice: { readonly text: string; readonly seconds: number } | null = null;
@@ -770,6 +800,7 @@ export class Hud {
     this.#action = el('div', 'ds-action ds-plate', this.root);
     this.#revive = el('div', 'ds-action ds-plate', this.root);
     this.#round = el('div', 'ds-round ds-plate', this.root);
+    this.#climax = el('div', 'ds-climax ds-plate is-lit', this.root);
     this.#end = el('div', 'ds-end', this.root);
     this.#endHead = el('div', 'head ds-plate', this.#end);
     this.#endMine = el('div', 'mine ds-plate ds-gain', this.#end);
@@ -983,6 +1014,15 @@ export class Hud {
     return this.#notice;
   }
 
+  /** Shows a brief Backlit climax banner (killstreak, clutch, or match point) with a 400 ms brightness-fall reveal. */
+  climax(title: string, detail = '', seconds = 2.2): void {
+    this.#climax.innerHTML = `<b>${escape(title)}</b>${detail ? `<small>${escape(detail)}</small>` : ''}`;
+    this.#climax.classList.remove('on', 'light-on');
+    void this.#climax.offsetWidth;
+    this.#climax.classList.add('on', 'light-on');
+    this.#climaxTime = seconds;
+  }
+
   /** A written line in the slot under the crosshair: the newest speaker has it, so a caption still up gives way. */
   toast(text: string, seconds = 8): void {
     this.#captions.show(null);
@@ -1068,6 +1108,10 @@ export class Hud {
     if (out !== this.#out) this.root.classList.toggle('out', out);
     this.#out = out;
     this.#score.update(dt);
+    if (this.#climaxTime > 0) {
+      this.#climaxTime = Math.max(0, this.#climaxTime - dt);
+      if (this.#climaxTime === 0) this.#climax.classList.remove('on', 'light-on');
+    }
 
     // Damage indicators point at the attacker relative to where you are looking now, scaled by incoming severity.
     for (const ind of this.#indicators) {
@@ -1341,6 +1385,7 @@ export class Hud {
     // A Battle Royale opens with its Preparation instead, which the page shows.
     const left = view?.status.phase === 'playing' && view.status.mode !== 'battle-royale' ? (view.countdown ?? null) : null;
     if (left === null || left <= 0) {
+      this.#round.classList.remove('counting');
       // Joined under way: no count to give, but what wins is still news.
       if (view?.joined && !state.charge && !state.royale) {
         this.#style(this.#round, 'display', '');
@@ -1348,6 +1393,7 @@ export class Hud {
       } else if (!state.charge) this.#style(this.#round, 'display', 'none');
       return;
     }
+    this.#round.classList.add('counting');
     this.#style(this.#round, 'display', '');
     this.#set(this.#round, `<div class="sub">${escape(MODE_NAMES[view!.status.mode] ?? view!.status.mode)}</div><h2 class="count">${Math.max(1, Math.ceil(left))}</h2><div class="goal">${escape(goalLine(view!.status))}</div>${cardPrompt(state)}`);
   }
@@ -1419,6 +1465,9 @@ export class Hud {
               : `${escape(h.name)} ${h.verb}`
             : reason ? reason.charAt(0).toUpperCase() + reason.slice(1) : 'Match over';
     const headline = h.kind !== 'unknown' && s.result?.reason === 'forfeit' ? `${result} by forfeit` : result;
+    const victory = (h.kind === 'team' && view.team !== null && h.won) || (h.kind === 'player' && h.you);
+    this.#endHead.classList.toggle('is-lit', victory);
+    this.#endHead.classList.toggle('light-on', victory);
     let head = `<h2>${headline}</h2>`;
     // The MVP: the highest Score of the match, with their kills and best Medal.
     const mvp = mvpOf(state.scores, state.selfId);

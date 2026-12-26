@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Hud, type HudState } from '../src/hud/hud';
+import { Hud, climaxBannerFor, type HudState } from '../src/hud/hud';
 import { FakeElement, installFakeDom } from './helpers/fake-dom';
 
 function baseState(over: Partial<HudState> = {}): HudState {
@@ -143,5 +143,58 @@ describe('HUD Backlit polish', () => {
     );
     expect(frag!.style['display']).toBe('');
     expect(frag!.classList.contains('none')).toBe(false);
+  });
+
+  it('punctuates Backlit match countdown, climax banners, and Victory vs Defeat transitions with zero backdrop blur', () => {
+    const style = document.getElementById('ds-hud-css')?.textContent ?? '';
+    expect(style).toContain('@keyframes ds-lit-tick');
+    expect(style).toContain('@keyframes ds-lit-reveal');
+    expect(style).not.toContain('backdrop-filter');
+
+    // Countdown adds .counting to .ds-round.
+    const round = root.one('ds-round');
+    hud.update(
+      baseState({
+        match: {
+          status: { phase: 'playing', mode: 'tdm', timeLimit: 600, scoreLimit: 75, teamScores: [0, 0, 0], votes: { tdm: 0, ffa: 0 }, next: 'tdm', result: null, countdownEnds: 10 },
+          secondsLeft: 600,
+          countdown: 2.6,
+          team: 1,
+          myVote: null,
+        } as unknown as HudState['match'],
+      }),
+    );
+    expect(round.classList.contains('counting')).toBe(true);
+
+    // Climax banner displays on a lit Backlit plate and clears cleanly after its duration.
+    const streak = climaxBannerFor('streak5');
+    hud.climax(streak.title, streak.detail, 1.5);
+    const climax = root.one('ds-climax');
+    expect(climax.classList.contains('is-lit')).toBe(true);
+    expect(climax.classList.contains('on')).toBe(true);
+    expect(climax.innerHTML).toContain(streak.title);
+    hud.update(baseState({ dt: 1.6 }));
+    expect(climax.classList.contains('on')).toBe(false);
+
+    // Victory lights the end header plate with is-lit light-on; Defeat keeps it unlit graphite.
+    const endHead = root.one('head');
+    const makeEnd = (winner: number) =>
+      baseState({
+        scores: [{ id: 'p1', name: 'Aleix', team: 1, score: 1200, kills: 12, deaths: 4, assists: 2 }],
+        match: {
+          status: { phase: 'nuke', mode: 'tdm', timeLimit: 600, scoreLimit: 75, teamScores: [0, 75, 50], votes: { tdm: 0, ffa: 0 }, next: 'tdm', result: { winner, draw: false, reason: 'score' }, countdownEnds: null },
+          secondsLeft: 10,
+          countdown: null,
+          team: 1,
+          myVote: null,
+        } as unknown as HudState['match'],
+      });
+    hud.update(makeEnd(1));
+    expect(endHead.classList.contains('is-lit')).toBe(true);
+    expect(endHead.classList.contains('light-on')).toBe(true);
+
+    hud.update(makeEnd(2));
+    expect(endHead.classList.contains('is-lit')).toBe(false);
+    expect(endHead.classList.contains('light-on')).toBe(false);
   });
 });

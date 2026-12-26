@@ -43,7 +43,8 @@ import {
 import { DEFUSE_RANGE, standProps } from '@duty-shooter/fps-core/modes';
 import { ACESFilmicToneMapping, Vector3, type Mesh, type Object3D, type WebGPURenderer } from 'three/webgpu';
 import { ArsenalView } from './arsenal-view';
-import type { SoundEventName, SoundParams, SoundSystem } from './audio';
+import type { SoundEventName, SoundParams, SoundSystem, TacticalCalloutKind } from './audio';
+import { CalloutLimiter } from './audio/soldier-voice';
 import { tinnitusStrength } from './audio/danger';
 import { modeEventSound } from './audio/ui';
 import { speechVolume } from './audio/mix';
@@ -56,7 +57,7 @@ import { COUNTDOWN_VOICES, CountdownSounds, sirenSpot } from './countdown-sounds
 import { FirstPersonCamera, shotPose } from './camera';
 import { Effects } from './effects';
 import { Tracers } from './tracers';
-import { Hud, blindRecovery, hitKind, type ChargeHud, type ZoneMarker } from './hud/hud';
+import { Hud, blindRecovery, climaxBannerFor, hitKind, type ChargeHud, type ZoneMarker } from './hud/hud';
 import { InputController } from './input';
 import { AUTO_FIRE_IDLE, BODY_RADIUS, aimAt, aimSlowdown, autoFire, autoFireRange, type AimRead, type AutoFireState } from './touch/logic';
 import { hintLine, hintState, stepHints, type HintLine, type HintNames } from './hints';
@@ -66,7 +67,7 @@ import { ChargeSounds } from './charge-sounds';
 import { DETONATION, Nuke, nukeFrame, sinceMatchEnd, victoryTime } from './nuke';
 import { TrainSounds } from './train';
 import { Ambience, environmentAt, muffled } from './map-sound';
-import { GamePipeline, hasHeatShimmer } from './pipeline';
+import { GamePipeline, hasHeatShimmer, smokeVeilStrength } from './pipeline';
 import { STEP_LENGTH } from './motion';
 import { useColourVision } from './team-colours';
 import { hudScaleFor } from './tv';
@@ -365,6 +366,14 @@ export class Game {
   #dread = 0;
   /** How far the last minute has turned the sky (`lastMinuteSky`), held through the ending. */
   #sky = 0;
+  /** Smoothly damped inside-smoke haze/desaturation veil, 0..1. */
+  #smokeVeil = 0;
+  /** Strict rate limiter for spatialized tactical combat callouts. */
+  readonly #callouts = new CalloutLimiter();
+  /** Whether the Victory/Defeat UI stinger has played for the current match end. */
+  #endStung = false;
+  /** Current life's kill streak for Backlit climax banner milestones (5, 10). */
+  #streakCount = 0;
   /** The match clock a frame ago, for the calls it passes. */
   #clockWas: number | null = null;
   /** A Battle Royale's Preparation: its sound, and the camera's shot this frame (null outside one). */
@@ -600,6 +609,8 @@ export class Game {
     this.#sky = 0;
     this.#clockWas = null;
     this.#pipeline.setMood(0, 0, 0);
+    this.#pipeline.setSmoke(0);
+    this.#smokeVeil = 0;
     const shown = this.#worldView.setLastMinute(0);
     if (shown) this.#viewmodel.takeLight(shown);
     // Range Control was talking to the game that was left: it stops mid-word, and the next game's first frame is not this one's last.
@@ -1032,7 +1043,12 @@ export class Game {
       this.#players.update(shown, dt, { teams, self: teams ? (this.#cur?.team ?? null) : null }, eye, zoom, clear);
       this.#worldView.zoom(zoom);
       this.#arsenal.grenades(driver.grenades(), alpha);
-      this.#effects.smokeClouds(smokeCloudsOf(driver.grenades()), driver.serverTime, dt);
+      const clouds = smokeCloudsOf(driver.grenades());
+      this.#effects.smokeClouds(clouds, driver.serverTime, dt);
+      const targetSmoke = smokeVeilStrength(eye, clouds, driver.serverTime);
+      this.#smokeVeil += (targetSmoke - this.#smokeVeil) * Math.min(1, dt * 10);
+      if (this.#smokeVeil < 0.002 && targetSmoke === 0) this.#smokeVeil = 0;
+      this.#pipeline.setSmoke(this.#smokeVeil);
       this.#arsenal.glints(this.#others, eye, this.#camera.camera);
       this.#supplyDrops?.update(this.#royale, driver.serverTime, this.#camera.camera, dt);
       this.#rebootView?.update(this.#royale, driver.serverTime, dt);
@@ -1782,7 +1798,12 @@ export class Game {
     if (driver.online && match?.phase === 'playing') for (const n of this.#rosterNotices.update(driver.scores, driver.selfId, match.mode)) this.hud.objectiveFeed(n.text, n.team, false);
     else this.#rosterNotices.reset();
     const royale = this.#royale;
-    this.#sound.music.setScene(matchScene({ phase: match?.phase ?? null, timeLeft, finalStage: royale !== null && royale.stage >= RING_STAGES, won: this.#won(driver) }), timeLeft);
+    const won = this.#won(driver);
+    this.#sound.music.setScene(matchScene({ phase: match?.phase ?? null, timeLeft, finalStage: royale !== null && royale.stage >= RING_STAGES, won }), timeLeft);
+    if (!this.#endStung && won !== null && match && (match.phase === 'nuke' || match.phase === 'vote')) {
+      this.#endStung = true;
+      this.#play(won ? 'matchVictory' : 'matchDefeat');
+    }
     // After the scene is set: a sting asked of a score that is still silent is dropped.
     if (opened) this.#sound.music.sting('matchStart');
   }
@@ -1820,7 +1841,19 @@ export class Game {
     this.#courseResult = null;
     this.#keeper.begin();
     this.#gainShown = 0;
+    this.#endStung = false;
+    this.#streakCount = 0;
+    this.#callouts.reset();
     this.hud.clearScore();
+  }
+
+  /** Plays a rate-limited spatial tactical callout for a nearby soldier if within range and off cooldown. */
+  #tryCallout(speakerId: PlayerId, position: Vec3 | null, kind: TacticalCalloutKind, team: number | null): void {
+    if (!position) return;
+    const me = this.#cur;
+    const dist = me ? Math.hypot(position[0] - me.position[0], position[1] - me.position[1], position[2] - me.position[2]) : 0;
+    if (!this.#callouts.allow(speakerId, team, kind, performance.now() / 1000, dist)) return;
+    this.#play('tacticalCallout', { position, callout: kind });
   }
 
   /**
@@ -2379,6 +2412,10 @@ export class Game {
     const pw = before.weapon;
     const sameAction = pw.action === w.action && w.actionTime >= pw.actionTime;
     const from = sameAction ? pw.actionTime : -1;
+    if (pw.action !== 'reload' && w.action === 'reload') {
+      const myTeam = this.#cur?.team ?? null;
+      if (myTeam !== null && p.team === myTeam) this.#tryCallout(p.id, p.position, 'reloading', p.team);
+    }
     for (const [t, event] of foleyCues(p)) if (t > from && t <= w.actionTime) this.#play(event, { ...at, weapon: w.id });
   }
 
@@ -2516,18 +2553,42 @@ export class Game {
         this.#log.kill(e, this.#lookup, e.victim === selfId ? (this.#cur?.position ?? null) : null);
         break;
       case 'killFeed':
-        if (e.victim === selfId && !e.down) this.#killer = e.killer === selfId ? null : e.killer;
+        if (e.victim === selfId && !e.down) {
+          this.#killer = e.killer === selfId ? null : e.killer;
+          this.#streakCount = 0;
+        }
         if (!e.down) this.#outBy.set(e.victim, e.killer === null || e.killer === e.victim ? null : e.killer === selfId ? 'You' : e.killerName);
         if (e.victim === selfId && !e.down) this.#keeper.died();
+        if (!e.down && e.killer === selfId && e.victim !== selfId) {
+          this.#streakCount += 1;
+          if (this.#streakCount === 5 || this.#streakCount === 10) {
+            const b = climaxBannerFor(this.#streakCount === 10 ? 'streak10' : 'streak5');
+            this.hud.climax(b.title, b.detail);
+          }
+        } else if (!e.down && e.killer && e.killer !== selfId && e.killer !== e.victim) {
+          const killer = this.#playerById(e.killer);
+          const myTeam = this.#cur?.team ?? null;
+          if (killer && myTeam !== null && killer.team === myTeam) {
+            this.#tryCallout(e.killer, killer.position, 'enemyDown', killer.team);
+          }
+        }
         break;
       case 'revive':
         this.#log.revive(e);
         break;
       case 'grenade': {
         const own = e.player === selfId;
-        const at = own ? { local: true } : { position: this.#eyeOf(e.player) ?? [0, 0, 0] as Vec3 };
+        const pos = own ? null : (this.#eyeOf(e.player) ?? ([0, 0, 0] as Vec3));
+        const at = own ? { local: true } : { position: pos! };
         if (e.phase === 'cook') this.#play('grenadePin', at);
-        else if (e.phase === 'throw') this.#play('grenadeThrow', at);
+        else if (e.phase === 'throw') {
+          this.#play('grenadeThrow', at);
+          if (!own && pos) {
+            const thrower = this.#playerById(e.player);
+            const calloutKind: TacticalCalloutKind = e.kind === 'flash' ? 'flashOut' : e.kind === 'smoke' ? 'smokeOut' : 'fragOut';
+            this.#tryCallout(e.player, pos, calloutKind, thrower?.team ?? null);
+          }
+        }
         break;
       }
       case 'pop': {
@@ -2540,6 +2601,7 @@ export class Game {
           const me = this.#cur;
           if (me?.alive) this.#rumble(blastRumble(Math.hypot(me.position[0] - e.point[0], me.position[1] - e.point[1], me.position[2] - e.point[2]), 12));
         } else {
+          this.#effects.smokePop(e.point);
           this.#play('smokePop', { position: e.point });
         }
         break;

@@ -11,8 +11,8 @@ import { heartbeatVoice, prepDroneVoice } from './preparation';
 import { trapBirdsVoice, trapGravelVoice, trapMetalVoice } from './traps';
 import { trainClackVoice, trainHornVoice, trainRumbleVoice } from './train';
 import type { SoundEventName, SoundParams, Voice, VoiceExtras } from './types';
-import { deathVoice, painVoice } from './soldier-voice';
-import { challengeDoneVoice, chargeDropVoice, chargePickupVoice, damageTakenVoice, gunLevelDownVoice, gunLevelFinalVoice, gunLevelUpVoice, headshotKillVoice, headshotMarkerVoice, hitMarkerVoice, killLeaderVoice, killMarkerVoice, medalVoice, multiKillVoice, pingEnemyVoice, pingVoice, rankUpVoice, zoneCapturedVoice } from './ui';
+import { deathVoice, painVoice, tacticalCalloutVoice } from './soldier-voice';
+import { challengeDoneVoice, chargeDropVoice, chargePickupVoice, damageTakenVoice, gunLevelDownVoice, gunLevelFinalVoice, gunLevelUpVoice, headshotKillVoice, headshotMarkerVoice, hitMarkerVoice, killLeaderVoice, killMarkerVoice, matchDefeatVoice, matchVictoryVoice, medalVoice, multiKillVoice, pingEnemyVoice, pingVoice, rankUpVoice, zoneCapturedVoice } from './ui';
 import {
   adsInVoice,
   adsOutVoice,
@@ -82,9 +82,12 @@ export function createDefaultVoices(): Record<SoundEventName, Voice & VoiceExtra
     medal: medalVoice(),
     rankUp: rankUpVoice(),
     challengeDone: challengeDoneVoice(),
+    matchVictory: matchVictoryVoice(),
+    matchDefeat: matchDefeatVoice(),
     damageTaken: damageTakenVoice(),
     pain: painVoice(),
     death: deathVoice(),
+    tacticalCallout: tacticalCalloutVoice(),
     nukeSiren: nukeSirenVoice(),
     nukeBlast: nukeBlastVoice(),
     ambientWind: windVoice(),

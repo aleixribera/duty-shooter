@@ -55,9 +55,12 @@ export type SoundEventName =
   | 'medal' // a Medal earned (not placed in the world)
   | 'rankUp' // a Rank crossed, on the end screen (not placed in the world)
   | 'challengeDone' // a daily Challenge completed, on the end screen (not placed in the world)
+  | 'matchVictory' // crisp Victory stinger on match end (not placed in the world)
+  | 'matchDefeat' // crisp Defeat stinger on match end (not placed in the world)
   | 'damageTaken'
   | 'pain' // a soldier's grunt as a hit lands (params.local for your own; intensity: how hard the hit)
   | 'death' // the breath a soldier lets go as they die
+  | 'tacticalCallout' // short radio-filtered combat callout (fragOut, flashOut, smokeOut, reloading, enemyDown)
   | 'nukeSiren' // the town's air-raid siren before the end-of-match nuke
   | 'nukeBlast' // the nuke's blast, from ground zero (arrives after the flash, by distance)
   | 'ambientWind' // the map's wind bed, all round you (intensity: 1 outdoors, lower indoors)
@@ -97,6 +100,9 @@ export type SoundEventName =
 /** Every world material has its own footsteps, impacts and casing bounces. */
 export type SurfaceMaterial = Material;
 
+/** Short, crisp spatialized/radio-filtered tactical combat callouts. */
+export type TacticalCalloutKind = 'fragOut' | 'flashOut' | 'smokeOut' | 'reloading' | 'enemyDown';
+
 export interface SoundParams {
   readonly position?: readonly [number, number, number]; // world metres; omitted = non-positional (UI / your own body)
   readonly local?: boolean; // the sound is made by the listener's own body/gun
@@ -110,6 +116,7 @@ export interface SoundParams {
   readonly when?: number; // seconds from now (>= 0) for sub-frame scheduling, default 0
   readonly weapon?: WeaponId; // which gun a gunshot is, or whose action a reload, bolt or draw is (the M4A1 when absent)
   readonly muzzle?: MuzzleId; // a gunshot's muzzle device: a suppressor dulls it and carries half as far, a compensator is harsher and carries farther
+  readonly callout?: TacticalCalloutKind; // which tactical combat callout to play
 }
 
 /** One synthesized or sampled sound. Swapping a voice for a recorded sample means registering a different Voice. */

@@ -6,6 +6,8 @@ import { BAR, FINAL_TEN, LAST_MINUTE, LOOP, MUSIC_SCENES, MenuArranger, MusicDir
 import { BED_SECONDS, LOOPED, STEMS, renderStem } from '../src/audio/music/score';
 import { SIREN_BLAST_SECONDS, SIREN_FALL_SECONDS, SIREN_HOLD_SECONDS, SIREN_OVERLAP, SIREN_RISE_SECONDS, sirenBlast } from '../src/audio/countdown';
 import { createRng } from '../src/audio/dsp';
+import { FAR_FAMILY, gunshotVoice, renderFar, type FarFamily } from '../src/audio/gunshot';
+import { CALLOUT_LIMITS, CalloutLimiter, tacticalCalloutVoice } from '../src/audio/soldier-voice';
 import { busOf, distanceGain, mixLevel, reverbSend, softClipCurve } from '../src/audio/system';
 import { mantleVoice, slideVoice } from '../src/audio/foley';
 import { GUN_GAME_LADDER_LENGTH } from '@duty-shooter/fps-core';
@@ -20,6 +22,8 @@ import {
   hitMarkerVoice,
   killLeaderVoice,
   killMarkerVoice,
+  matchDefeatVoice,
+  matchVictoryVoice,
   modeEventSound,
   multiKillVoice,
   zoneCapturedVoice,
@@ -726,10 +730,101 @@ describe('hit, kill, and multi-kill UI feedback voices', () => {
       [chargePickupVoice(), 'chargePickup'],
       [chargeDropVoice(), 'chargeDrop'],
       [killLeaderVoice(), 'killLeader'],
+      [matchVictoryVoice(), 'matchVictory'],
+      [matchDefeatVoice(), 'matchDefeat'],
     ] as const) {
       const peak = peakOf(hear(voice, event, {}, null));
       expect(peak, event).toBeGreaterThan(0.05);
       expect(peak, event).toBeLessThanOrEqual(1);
     }
+    expect(busOf('matchVictory')).toBe('ui');
+    expect(busOf('matchDefeat')).toBe('ui');
+  });
+});
+
+describe('spatial tactical callouts and caliber tail separation', () => {
+  const peakOf = (buf: Float32Array) => {
+    let peak = 0;
+    for (const v of buf) peak = Math.max(peak, Math.abs(v));
+    return peak;
+  };
+
+  it('strictly rate-limits tactical callouts per speaker, per team, per kind, globally, and by distance', () => {
+    const limiter = new CalloutLimiter();
+    // Out of range is blocked immediately.
+    expect(limiter.allow('p1', 1, 'fragOut', 10, CALLOUT_LIMITS.maxDistance + 5)).toBe(false);
+    // First valid callout passes.
+    expect(limiter.allow('p1', 1, 'fragOut', 10, 12)).toBe(true);
+    // Global cooldown blocks another soldier on another team immediately after.
+    expect(limiter.allow('p2', 2, 'smokeOut', 10.8, 12)).toBe(false);
+    // After global cooldown, another team with a different kind passes.
+    expect(limiter.allow('p2', 2, 'smokeOut', 11.7, 12)).toBe(true);
+    // Same team cooldown blocks p3 on team 1 before 10 + teamCooldown.
+    expect(limiter.allow('p3', 1, 'reloading', 12.1, 12)).toBe(false);
+    // Same kind cooldown blocks repeating fragOut before 10 + kindCooldown.
+    expect(limiter.allow('p3', 1, 'fragOut', 13.5, 12)).toBe(false);
+    // After team + global cooldown with a fresh kind, p3 on team 1 passes.
+    expect(limiter.allow('p3', 1, 'reloading', 13.5, 12)).toBe(true);
+    // Same speaker p1 is still on speakerCooldown until 10 + 5.5.
+    expect(limiter.allow('p1', 1, 'enemyDown', 15.2, 12)).toBe(false);
+    expect(limiter.allow('p1', 1, 'enemyDown', 16.0, 12)).toBe(true);
+    // Reset clears all cooldowns.
+    limiter.reset();
+    expect(limiter.allow('p1', 1, 'fragOut', 16.1, 12)).toBe(true);
+  });
+
+  it('renders all 5 radio-filtered tactical callouts clean and non-clipping on the effects bus', () => {
+    const voice = tacticalCalloutVoice();
+    expect(busOf('tacticalCallout')).toBe('effects');
+    for (const callout of ['fragOut', 'flashOut', 'smokeOut', 'reloading', 'enemyDown'] as const) {
+      const buf = hear(voice, 'tacticalCallout', { position: [6, 0, 0], callout }, 6);
+      const peak = peakOf(buf);
+      expect(peak, callout).toBeGreaterThan(0.05);
+      expect(peak, callout).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it('separates distant caliber signatures across pistol/SMG/AR/DMR/sniper/shotgun and indoor vs outdoor tails without clipping', () => {
+    expect(FAR_FAMILY.pistol).toBe('pistol');
+    expect(FAR_FAMILY.smg).toBe('smg');
+    expect(FAR_FAMILY.m4a1).toBe('rifle');
+    expect(FAR_FAMILY.dmr).toBe('dmr');
+    expect(FAR_FAMILY.sniper).toBe('sniper');
+    expect(FAR_FAMILY.shotgun).toBe('shotgun');
+
+    const families: readonly FarFamily[] = ['pistol', 'smg', 'rifle', 'dmr', 'sniper', 'shotgun'];
+    const lengths = new Map<FarFamily, number>();
+    for (const family of families) {
+      const [buf] = renderFar(createRng(42), SR, family);
+      expect(buf, family).toBeDefined();
+      const peak = peakOf(buf!);
+      expect(peak, family).toBeGreaterThan(0.1);
+      expect(peak, family).toBeLessThanOrEqual(0.55);
+      lengths.set(family, buf!.length);
+    }
+    expect(lengths.get('pistol')!).toBeLessThan(lengths.get('rifle')!);
+    expect(lengths.get('rifle')!).toBeLessThan(lengths.get('dmr')!);
+    expect(lengths.get('dmr')!).toBeLessThan(lengths.get('sniper')!);
+
+    // Indoor vs outdoor local gunshot renders stay under ceiling and carry stronger indoor room-tail energy.
+    const gun = gunshotVoice();
+    const tailRms = (buf: Float32Array) => {
+      let sum = 0;
+      const a = Math.floor(0.03 * SR);
+      const b = Math.floor(0.18 * SR);
+      for (let i = a; i < b; i++) sum += buf[i]! * buf[i]!;
+      return Math.sqrt(sum / Math.max(1, b - a));
+    };
+    let outdoorAvg = 0;
+    let indoorAvg = 0;
+    for (let k = 0; k < 8; k++) {
+      const outdoor = hear(gun, 'gunshot', { local: true, weapon: 'm4a1', environment: 'outdoor' }, null);
+      const indoor = hear(gun, 'gunshot', { local: true, weapon: 'm4a1', environment: 'indoor' }, null);
+      expect(peakOf(outdoor)).toBeLessThanOrEqual(1);
+      expect(peakOf(indoor)).toBeLessThanOrEqual(1);
+      outdoorAvg += tailRms(outdoor);
+      indoorAvg += tailRms(indoor);
+    }
+    expect(indoorAvg / 8).toBeGreaterThan(outdoorAvg / 8);
   });
 });

@@ -275,10 +275,10 @@ const RECIPES: Readonly<Record<WeaponId, Recipe>> = {
     hp: 32,
     mech: { seconds: 0.16, draw: mechM4, gain: 0.3 },
     tail: {
-      outdoor: { seconds: 0.5, tau: 0.064, bright: [5500, 900, 0.12], hp: 160, slaps: 4, window: [0.03, 0.2], slapGain: 0.5, slapHz: [1800, 3800], roll: 0.35 },
-      indoor: { seconds: 0.55, tau: 0.075, bright: [6000, 800, 0.1], hp: 80, slaps: 16, window: [0.003, 0.05], slapGain: 0.45, slapHz: [2500, 6000], boom: { hz: 240, gain: 0.6 }, roll: 0.15 },
+      outdoor: { seconds: 0.54, tau: 0.068, bright: [5400, 820, 0.13], hp: 185, slaps: 4, window: [0.036, 0.24], slapGain: 0.48, slapHz: [1700, 3600], roll: 0.38 },
+      indoor: { seconds: 0.56, tau: 0.078, bright: [6400, 760, 0.09], hp: 72, slaps: 18, window: [0.002, 0.044], slapGain: 0.56, slapHz: [2600, 6400], boom: { hz: 230, gain: 0.78 }, roll: 0.12 },
     },
-    tailGain: { outdoor: 0.4, indoor: 0.42 },
+    tailGain: { outdoor: 0.39, indoor: 0.48 },
     gain: { local: 1.3, near: 1.43, far: 3.14 },
   },
   // 9 mm from a short barrel: shorter, brighter, and nearly nothing under 100 Hz.
@@ -299,10 +299,10 @@ const RECIPES: Readonly<Record<WeaponId, Recipe>> = {
     hp: 60,
     mech: { seconds: 0.12, draw: mechSmg, gain: 0.4 },
     tail: {
-      outdoor: { seconds: 0.36, tau: 0.046, bright: [7000, 1500, 0.08], hp: 220, slaps: 3, window: [0.02, 0.12], slapGain: 0.5, slapHz: [2400, 4800], roll: 0.3 },
-      indoor: { seconds: 0.4, tau: 0.05, bright: [7000, 1100, 0.08], hp: 120, slaps: 14, window: [0.003, 0.04], slapGain: 0.45, slapHz: [3000, 7000], boom: { hz: 300, gain: 0.35 }, roll: 0.15 },
+      outdoor: { seconds: 0.36, tau: 0.046, bright: [6800, 1400, 0.08], hp: 240, slaps: 3, window: [0.025, 0.14], slapGain: 0.46, slapHz: [2400, 4800], roll: 0.32 },
+      indoor: { seconds: 0.42, tau: 0.052, bright: [7400, 1050, 0.07], hp: 105, slaps: 16, window: [0.002, 0.036], slapGain: 0.55, slapHz: [3200, 7200], boom: { hz: 290, gain: 0.5 }, roll: 0.12 },
     },
-    tailGain: { outdoor: 0.38, indoor: 0.42 },
+    tailGain: { outdoor: 0.36, indoor: 0.47 },
     gain: { local: 0.96, near: 1.08, far: 1.7 },
   },
   // 12 gauge: no crack to speak of, a broad bark and a big thump at 60-120 Hz, and mids that hang on.
@@ -324,10 +324,10 @@ const RECIPES: Readonly<Record<WeaponId, Recipe>> = {
     hp: 26,
     mech: { seconds: 0.2, draw: mechShotgun, gain: 0.22 },
     tail: {
-      outdoor: { seconds: 1.1, tau: 0.17, bright: [3000, 500, 0.25], hp: 90, slaps: 5, window: [0.04, 0.4], slapGain: 0.5, slapHz: [700, 1800], mid: { hz: 700, gain: 0.6 }, boom: { hz: 160, gain: 0.25 }, roll: 0.4 },
-      indoor: { seconds: 0.8, tau: 0.13, bright: [4000, 600, 0.15], hp: 60, slaps: 18, window: [0.003, 0.06], slapGain: 0.45, slapHz: [1200, 4000], mid: { hz: 650, gain: 0.4 }, boom: { hz: 220, gain: 0.7 }, roll: 0.15 },
+      outdoor: { seconds: 1.15, tau: 0.175, bright: [2900, 460, 0.26], hp: 105, slaps: 5, window: [0.045, 0.44], slapGain: 0.48, slapHz: [700, 1800], mid: { hz: 700, gain: 0.6 }, boom: { hz: 155, gain: 0.25 }, roll: 0.42 },
+      indoor: { seconds: 0.82, tau: 0.135, bright: [4300, 560, 0.14], hp: 55, slaps: 20, window: [0.002, 0.052], slapGain: 0.56, slapHz: [1300, 4200], mid: { hz: 650, gain: 0.45 }, boom: { hz: 210, gain: 0.88 }, roll: 0.12 },
     },
-    tailGain: { outdoor: 0.38, indoor: 0.42 },
+    tailGain: { outdoor: 0.37, indoor: 0.49 },
     gain: { local: 1.32, near: 1.58, far: 3.71 },
   },
   // .308 from a bolt gun: a crack as hard as the rifle's on the heaviest low end of any, and an echo that rolls for more than a second.
@@ -350,10 +350,10 @@ const RECIPES: Readonly<Record<WeaponId, Recipe>> = {
     hp: 22,
     mech: { seconds: 0.3, draw: mechSniper, gain: 0.2 },
     tail: {
-      outdoor: { seconds: 1.9, tau: 0.36, bright: [4500, 450, 0.5], hp: 70, slaps: 7, window: [0.05, 0.9], slapGain: 0.55, slapHz: [900, 2600], boom: { hz: 140, gain: 0.35 }, roll: 0.5 },
-      indoor: { seconds: 1.05, tau: 0.17, bright: [5000, 600, 0.15], hp: 55, slaps: 18, window: [0.003, 0.06], slapGain: 0.45, slapHz: [1800, 5000], boom: { hz: 200, gain: 0.6 }, roll: 0.15 },
+      outdoor: { seconds: 1.95, tau: 0.37, bright: [4400, 420, 0.52], hp: 82, slaps: 7, window: [0.055, 0.94], slapGain: 0.54, slapHz: [900, 2600], boom: { hz: 135, gain: 0.36 }, roll: 0.52 },
+      indoor: { seconds: 1.05, tau: 0.17, bright: [5400, 560, 0.13], hp: 50, slaps: 20, window: [0.002, 0.054], slapGain: 0.56, slapHz: [1900, 5400], boom: { hz: 195, gain: 0.78 }, roll: 0.12 },
     },
-    tailGain: { outdoor: 0.4, indoor: 0.58 },
+    tailGain: { outdoor: 0.4, indoor: 0.62 },
     gain: { local: 1.32, near: 1.4, far: 2.98 },
   },
   // 9 mm from a service pistol: a short pop in the mids, over at once.
@@ -374,10 +374,10 @@ const RECIPES: Readonly<Record<WeaponId, Recipe>> = {
     hp: 70,
     mech: { seconds: 0.11, draw: mechPistol, gain: 0.3 },
     tail: {
-      outdoor: { seconds: 0.3, tau: 0.04, bright: [5000, 1200, 0.07], hp: 250, slaps: 2, window: [0.02, 0.09], slapGain: 0.5, slapHz: [2000, 4000], roll: 0.3 },
-      indoor: { seconds: 0.36, tau: 0.045, bright: [6000, 1000, 0.08], hp: 130, slaps: 12, window: [0.003, 0.04], slapGain: 0.35, slapHz: [2500, 6000], boom: { hz: 320, gain: 0.35 }, roll: 0.15 },
+      outdoor: { seconds: 0.3, tau: 0.04, bright: [4800, 1150, 0.07], hp: 270, slaps: 2, window: [0.025, 0.1], slapGain: 0.46, slapHz: [2000, 4000], roll: 0.32 },
+      indoor: { seconds: 0.38, tau: 0.048, bright: [6400, 960, 0.07], hp: 115, slaps: 14, window: [0.002, 0.036], slapGain: 0.48, slapHz: [2600, 6400], boom: { hz: 310, gain: 0.5 }, roll: 0.12 },
     },
-    tailGain: { outdoor: 0.38, indoor: 0.36 },
+    tailGain: { outdoor: 0.36, indoor: 0.44 },
     gain: { local: 1.03, near: 1.03, far: 1.59 },
   },
   // 5.56 from a long, heavy barrel off an open bolt: the carbine's crack with more chest under it, made to be heard as a row of them.
@@ -424,10 +424,10 @@ const RECIPES: Readonly<Record<WeaponId, Recipe>> = {
     hp: 26,
     mech: { seconds: 0.2, draw: mechDmr, gain: 0.26 },
     tail: {
-      outdoor: { seconds: 1.2, tau: 0.2, bright: [5000, 600, 0.3], hp: 100, slaps: 5, window: [0.04, 0.5], slapGain: 0.52, slapHz: [1200, 3000], boom: { hz: 150, gain: 0.25 }, roll: 0.42 },
-      indoor: { seconds: 0.8, tau: 0.12, bright: [5500, 700, 0.12], hp: 65, slaps: 17, window: [0.003, 0.055], slapGain: 0.45, slapHz: [2000, 5400], boom: { hz: 215, gain: 0.6 }, roll: 0.15 },
+      outdoor: { seconds: 1.25, tau: 0.21, bright: [4900, 560, 0.32], hp: 115, slaps: 5, window: [0.045, 0.54], slapGain: 0.52, slapHz: [1200, 3000], boom: { hz: 145, gain: 0.26 }, roll: 0.44 },
+      indoor: { seconds: 0.82, tau: 0.125, bright: [5800, 680, 0.11], hp: 58, slaps: 19, window: [0.002, 0.05], slapGain: 0.56, slapHz: [2100, 5800], boom: { hz: 205, gain: 0.76 }, roll: 0.12 },
     },
-    tailGain: { outdoor: 0.4, indoor: 0.5 },
+    tailGain: { outdoor: 0.39, indoor: 0.56 },
     gain: { local: 1.02, near: 1.21, far: 3.36 },
   },
   // 5.56 from a bullpup's barrel at 800 a minute: the carbine's crack, drier and higher, each shot over before the next, so three are heard as three.
@@ -580,27 +580,39 @@ function renderTail(rng: Rng, fullRate: number, t: TailShape): Float32Array[] {
       const tau = 0.006 + 0.012 * late;
       noiseBurst(out, sr, rng, { at, attack: 0.001, tau, gain: t.slapGain * rng.range(0.5, 1) * Math.exp(-at / (t.tau * 2.5)), mode: 'bandpass', freq: between(rng, t.slapHz) * (1 - 0.5 * late), q: 0.6, length: 0.001 + tau * 5 });
     }
+    // Gentle glue on dense indoor reflections so a single early slap spike doesn't push down the room body when normalized.
+    if (t.slaps >= 12) saturate(out, 1.45);
     return out;
   });
   return finishChannels(channels.map((ch) => upsample(ch, Math.round(t.seconds * fullRate))), fullRate, t.hp, Math.min(0.08, t.seconds * 0.2));
 }
 
 /**
- * A gun's family as heard from far off (ticket 72): what is left of each kind
- * of shot past ~60 m, so a fight can be told by ear. Rifles a dull thump with a
- * rolling echo; the sniper the supersonic crack arriving ahead of a deep boom
- * and a long echo off the hills; the shotgun a broad boom with no crack; the
- * light guns a flat pop that dies quickly.
+ * A gun's caliber family as heard from far off (ticket 72): distinct distant
+ * crack/thump separation across pistol, SMG, AR, DMR, sniper, and shotgun so
+ * every firefight can be read by ear past ~60 m.
  */
-export type FarFamily = 'rifle' | 'sniper' | 'shotgun' | 'light';
+export type FarFamily = 'pistol' | 'smg' | 'rifle' | 'dmr' | 'sniper' | 'shotgun';
 
-export const FAR_FAMILY: Readonly<Record<WeaponId, FarFamily>> = { m4a1: 'rifle', sniper: 'sniper', shotgun: 'shotgun', smg: 'light', pistol: 'light', lmg: 'rifle', dmr: 'rifle', burst: 'rifle', revolver: 'light' };
+export const FAR_FAMILY: Readonly<Record<WeaponId, FarFamily>> = {
+  pistol: 'pistol',
+  revolver: 'pistol',
+  smg: 'smg',
+  m4a1: 'rifle',
+  burst: 'rifle',
+  lmg: 'rifle',
+  dmr: 'dmr',
+  sniper: 'sniper',
+  shotgun: 'shotgun',
+};
 
 const FAR_SHAPE: Readonly<Record<FarFamily, { seconds: number; front: number; crack: number; band: number; bang: number; thump: number; roll: number; echoes: number; spread: number; dark: number }>> = {
-  rifle: { seconds: 1.0, front: 0.8, crack: 0, band: 420, bang: 1, thump: 80, roll: 0.16, echoes: 4, spread: 0.35, dark: 2200 },
-  sniper: { seconds: 1.4, front: 0.5, crack: 0.9, band: 330, bang: 1, thump: 62, roll: 0.24, echoes: 6, spread: 0.6, dark: 2000 },
-  shotgun: { seconds: 1.1, front: 0.4, crack: 0, band: 300, bang: 1.2, thump: 58, roll: 0.2, echoes: 4, spread: 0.4, dark: 1500 },
-  light: { seconds: 0.7, front: 0.7, crack: 0, band: 650, bang: 0.8, thump: 110, roll: 0.08, echoes: 3, spread: 0.18, dark: 2800 },
+  pistol: { seconds: 0.58, front: 0.65, crack: 0, band: 760, bang: 0.72, thump: 128, roll: 0.06, echoes: 2, spread: 0.14, dark: 3000 },
+  smg: { seconds: 0.68, front: 0.78, crack: 0.12, band: 630, bang: 0.82, thump: 106, roll: 0.085, echoes: 3, spread: 0.19, dark: 2700 },
+  rifle: { seconds: 1.0, front: 0.82, crack: 0.36, band: 450, bang: 1.0, thump: 84, roll: 0.16, echoes: 4, spread: 0.35, dark: 2300 },
+  dmr: { seconds: 1.24, front: 0.68, crack: 0.66, band: 365, bang: 1.05, thump: 68, roll: 0.21, echoes: 5, spread: 0.48, dark: 2100 },
+  sniper: { seconds: 1.48, front: 0.52, crack: 0.96, band: 310, bang: 1.05, thump: 56, roll: 0.26, echoes: 6, spread: 0.64, dark: 1950 },
+  shotgun: { seconds: 1.14, front: 0.42, crack: 0, band: 270, bang: 1.28, thump: 54, roll: 0.22, echoes: 4, spread: 0.42, dark: 1400 },
 };
 
 export function renderFar(rng: Rng, sr: number, family: FarFamily = 'rifle'): Float32Array[] {
@@ -643,7 +655,7 @@ export function edgeFade(distance: number): number {
   return Math.min(1, Math.max(0, (HEARD_EDGE - distance) / EDGE_FADE));
 }
 
-const FAMILIES: readonly FarFamily[] = ['rifle', 'sniper', 'shotgun', 'light'];
+const FAMILIES: readonly FarFamily[] = ['pistol', 'smg', 'rifle', 'dmr', 'sniper', 'shotgun'];
 const ENVIRONMENTS: readonly Environment[] = ['outdoor', 'indoor'];
 
 const id = {

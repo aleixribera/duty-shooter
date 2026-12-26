@@ -1,3 +1,4 @@
+import { STATS, smokeAmount, smokeCentre, type SmokeCloud, type Vec3 } from '@duty-shooter/fps-core';
 import { Fn, If, Loop, clamp, dot, float, frameId, getViewPosition, interleavedGradientNoise, length, max, min, mix, mrt, output, pass, pow, velocity as velocityNode, perspectiveDepthToViewZ, rtt, screenCoordinate, screenSize, screenUV, sin, smoothstep, step, time, uniform, vec2, vec3, vec4, velocity } from 'three/tsl';
 import { HalfFloatType, RenderPipeline, Vector2, Vector3, type Matrix4, type Node, type PerspectiveCamera, type Scene, type TextureNode, type WebGPURenderer } from 'three/webgpu';
 import { ao } from 'three/examples/jsm/tsl/display/GTAONode.js';
@@ -198,6 +199,33 @@ function mooded(c: Node<'vec3'>, drain: Node<'float'>, dread: Node<'float'>, bea
 }
 
 /**
+ * Smooth inside-smoke haze/desaturation veil strength (0..1) for an eye at
+ * `eye` standing in or near active `clouds` at simulation `time`. Fades
+ * smoothly across the cloud edge (`1.15` -> `0.55` of the cloud radius) so
+ * stepping into tactical smoke feels gradual rather than a hard pop.
+ */
+export function smokeVeilStrength(eye: Vec3, clouds: readonly SmokeCloud[], time: number): number {
+  const S = STATS.tactical.smoke;
+  let best = 0;
+  for (const cloud of clouds) {
+    const amount = smokeAmount(cloud, time);
+    if (amount <= 0.05) continue;
+    const c = smokeCentre(cloud);
+    const rx = (S.width.value / 2) * Math.max(0.45, amount);
+    const ry = (S.height.value / 2) * Math.max(0.55, amount);
+    const dx = (eye[0] - c[0]) / rx;
+    const dy = (eye[1] - c[1]) / ry;
+    const dz = (eye[2] - c[2]) / rx;
+    const d = Math.hypot(dx, dy, dz);
+    if (d >= 1.15) continue;
+    const t = Math.min(1, Math.max(0, (1.15 - d) / (1.15 - 0.55)));
+    const smooth = t * t * (3 - 2 * t);
+    best = Math.max(best, smooth * amount * 0.92);
+  }
+  return Math.min(1, Math.max(0, best));
+}
+
+/**
  * The pixel ratio a canvas renders at on a screen of `devicePixelRatio`: the
  * screen's own pixels, every one of them, up to twice the CSS pixels. Never a
  * scale under the screen: a picture stretched to fill it is a soft one.
@@ -243,6 +271,8 @@ export class GamePipeline {
   readonly #grade = uniform(0);
   /** Flashbang overexposure white-gold bloom burn-in & recovery, 0..1 (see `setBlind`). */
   readonly #blind = uniform(0);
+  /** Inside-smoke tactical haze/desaturation veil, 0..1 (see `setSmoke`). */
+  readonly #smoke = uniform(0);
   /** The picture's moods, 0..1 each (see `setMood`). */
   readonly #drain = uniform(0);
   readonly #dread = uniform(0);
@@ -311,6 +341,15 @@ export class GamePipeline {
           const warm = mix(res, vec3(luma).mul(vec3(1.35, 0.9, 0.6)), float(0.6));
           const graded = warm.mul(warm).div(warm.add(0.12)).mul(1.02);
           res.assign(mix(mix(res, graded, this.#grade), vec3(1.7, 1.6, 1.45), this.#flash));
+        });
+        // Inside-smoke haze/desaturation veil: smooth enveloping neutral smoke tint with slight edge density.
+        If(this.#smoke.greaterThan(0), () => {
+          const luma = dot(res, LUMA);
+          const desat = mix(res, vec3(luma), this.#smoke.mul(0.68));
+          const edge = smoothstep(float(0.22), float(0.92), length(screenUV.sub(0.5).mul(vec2(1.1, 0.9))));
+          const hazeTint = mix(vec3(0.42, 0.43, 0.41), vec3(0.32, 0.33, 0.32), edge);
+          const veil = clamp(this.#smoke.mul(float(0.64).add(edge.mul(0.18))), float(0), float(0.88));
+          res.assign(mix(desat, hazeTint, veil));
         });
         // Flashbang overexposed white-gold burn-in & smooth recovery: hot white-gold center bloom lifting highlights first.
         If(this.#blind.greaterThan(0), () => {
@@ -415,6 +454,11 @@ export class GamePipeline {
   /** Flashbang overexposure white-gold bloom burn-in & recovery (0 to 1). */
   setBlind(amount: number): void {
     this.#blind.value = Math.max(0, Math.min(1, amount));
+  }
+
+  /** Smooth inside-smoke haze/desaturation veil (0 to 1). */
+  setSmoke(strength: number): void {
+    this.#smoke.value = Math.max(0, Math.min(1, strength));
   }
 
   /**

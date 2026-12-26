@@ -111,10 +111,13 @@ const PROFILES: Record<SoundEventName, Profile> = {
   medal: { ...ui, cap: 2, level: 0.9 },
   rankUp: { ...ui, cap: 1 },
   challengeDone: { ...ui, cap: 2, level: 0.9 },
+  matchVictory: { ...ui, cap: 1, level: 0.95 },
+  matchDefeat: { ...ui, cap: 1, level: 0.9 },
   damageTaken: { ...ui, cap: 3, level: 0.5, bus: 'effects' },
   // A voice carries less far than the gun that caused it: close work is heard, a firefight across the map is not a chorus.
   pain: { cap: 4, ref: 2.5, rolloff: 1.3, send: 0.06, indoorSend: 0.14, level: 0.8 },
   death: { cap: 3, ref: 3, rolloff: 1.2, send: 0.08, indoorSend: 0.16, level: 0.85 },
+  tacticalCallout: { cap: 2, ref: 4, rolloff: 1.15, send: 0.08, indoorSend: 0.18, level: 0.65 },
   // Heard across the whole town and far beyond: barely fades with distance, and rings off the desert.
   nukeSiren: { cap: 1, ref: 40, rolloff: 0.5, send: 0.5, indoorSend: 0.3, level: 0.5 },
   nukeBlast: { cap: 1, ref: 600, rolloff: 0.2, send: 0.6, indoorSend: 0.4 },

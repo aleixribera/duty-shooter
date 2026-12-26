@@ -813,10 +813,56 @@ const BLAST_COLOR = 0xffa860;
 /** A flash's light: white with a cold edge. */
 const FLASH_COLOR = 0xeef4ff;
 /** Puffs a smoke cloud keeps standing at full size, and how long each lasts (s). */
-const CLOUD_PUFFS = 46;
-const CLOUD_PUFF_LIFE = 4;
+const CLOUD_PUFFS = 56;
+const CLOUD_PUFF_LIFE = 4.2;
 /** A cloud thinned to this hides nothing (smokeHides), and is no longer fed. */
 const CLOUD_FEED_FLOOR = 0.35;
+
+export type SmokePuffLayer = 'core' | 'outer';
+
+export interface SmokePuffProfile {
+  readonly layer: SmokePuffLayer;
+  readonly hex: number;
+  readonly alpha: number;
+  readonly size: number;
+  readonly grow: number;
+  readonly sunScale: number;
+  readonly upward: number;
+  readonly buoyancy: number;
+  readonly drag: number;
+}
+
+/**
+ * Two-stage volumetric smoke plume profile: darker, denser inner core puffs
+ * beneath brighter sun-rimmed outer billows with slow upward curl.
+ */
+export function smokePuffProfile(layer: SmokePuffLayer, amount: number, rising: boolean): SmokePuffProfile {
+  const a = Math.max(0.3, Math.min(1, amount));
+  if (layer === 'core') {
+    return {
+      layer,
+      hex: 0x8c8f8a,
+      alpha: 0.95,
+      size: 1.32 + 0.85 * a,
+      grow: 0.14,
+      sunScale: 0.58,
+      upward: 0.05,
+      buoyancy: -0.015,
+      drag: rising ? 1.55 : 0.45,
+    };
+  }
+  return {
+    layer,
+    hex: 0xdcdad2,
+    alpha: 0.84,
+    size: 1.05 + 0.72 * a,
+    grow: 0.22,
+    sunScale: 1,
+    upward: 0.14,
+    buoyancy: -0.045,
+    drag: rising ? 1.35 : 0.36,
+  };
+}
 /** The Preparation's key light: a soft warm white, bright enough to lift a Squad out of the dusk from a few metres. */
 const KEY_COLOR = 0xffe6cc;
 const KEY_INTENSITY = 26;
@@ -877,8 +923,8 @@ export class Effects {
   readonly #groundRings = new GroundRingLayer(6);
   /** The smoke tacticals' clouds (ticket 20): drawn in full whatever the particle share, since they decide who sees whom. */
   readonly #cloud = new ParticleLayer(CLOUD_PUFFS * 12, 'puff', { essential: true, steady: true });
-  /** Each standing cloud's puffs owed (emitted as they reach one), by canister id. */
-  readonly #clouds = new Map<number, { owed: number }>();
+  /** Each standing cloud's puffs and vent sparks owed (emitted as they reach one), by canister id. */
+  readonly #clouds = new Map<number, { owed: number; sparkOwed: number; burst: boolean }>();
   /** The blast light now: a frag's orange, or a flash's brighter, shorter white. */
   #blastHex = BLAST_COLOR;
   #blastPeak = 80;
@@ -1342,34 +1388,112 @@ export class Effects {
   }
 
   /**
-   * The smoke clouds standing at `time` (ticket 20), stepped by `dt`: each is
-   * kept full of slow, heavy, steady puffs inside the shape the simulation
-   * hides by, so what you see hides what a bot can't see. A cloud first met
-   * already standing (a late join, a respawn) is filled at once. Once a cloud
-   * has thinned past the point it hides anything it is no longer fed, and its
-   * last puffs last only that long, so it clears when the game says it has.
+   * Stage 1 of a smoke grenade pop at `point`: initial ground-hugging radial
+   * smoke burst + subtle floor dust ring + canister hissing ignition sparks/embers.
+   */
+  smokePop(point: Vec3): void {
+    const p = new Vector3(point[0], point[1] + 0.14, point[2]);
+    const sun = this.#sunlit(new Vector3(point[0], point[1] + 0.8, point[2]));
+    const ground = raycastWorld(this.#world, [point[0], point[1] + 0.35, point[2]], [point[0], point[1] - 1, point[2]]);
+    const ringY = ground ? ground.point[1] + 0.06 : point[1] + 0.06;
+    this.#groundRings.emit({
+      p: new Vector3(point[0], ringY, point[2]),
+      life: 0.55,
+      startSize: 0.45,
+      endSize: 5.2,
+      alpha: 0.42,
+      sun,
+      color: new Color(0xc4c1b8),
+    });
+    // Ground-hugging radial smoke burst shooting out from the canister vents before rising.
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
+      const spd = 3.2 + Math.random() * 2.0;
+      const shade = 0.86 + Math.random() * 0.14;
+      this.#cloud.emit({
+        p: p.clone().add(new Vector3(Math.cos(a) * 0.18, 0.02, Math.sin(a) * 0.18)),
+        v: new Vector3(Math.cos(a) * spd, 0.18 + Math.random() * 0.32, Math.sin(a) * spd),
+        life: 1.5 + Math.random() * 0.7,
+        size: 0.68 + Math.random() * 0.32,
+        grow: 0.85,
+        spin: (Math.random() - 0.5) * 0.7,
+        alpha: 0.78,
+        drag: 2.6,
+        gravity: -0.05,
+        sun: sun * 0.85,
+        color: new Color(0xbebcb4).multiplyScalar(shade),
+      });
+    }
+    // Brief hot vent ignition flash + hissing spark/ember spray from the canister.
+    this.#flames.emit({ p: p.clone(), life: 0.06, size: 0.36, grow: 2.4, alpha: 0.72, rot: 0, color: new Color(1, 0.76, 0.36) });
+    for (let i = 0; i < 16; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const rad = 1.1 + Math.random() * 2.1;
+      this.#sparks.emit({
+        p: p.clone(),
+        v: new Vector3(Math.cos(a) * rad, 1.8 + Math.random() * 2.4, Math.sin(a) * rad),
+        life: 0.18 + Math.random() * 0.24,
+        size: 0.013 + Math.random() * 0.008,
+        gravity: 7.5,
+        drag: 2.1,
+        color: new Color(1, 0.62 + Math.random() * 0.28, 0.22),
+      });
+    }
+  }
+
+  /**
+   * The smoke clouds standing at `time` (ticket 20), stepped by `dt`: two-stage
+   * volumetric tactical smoke (ground-hugging burst + hissing canister embers,
+   * followed by darker dense inner core puffs and brighter sun-rimmed outer
+   * billows with slow upward curl). A cloud first met already standing is filled
+   * at once, and stops feeding once thinned past `CLOUD_FEED_FLOOR`.
    */
   smokeClouds(clouds: readonly SmokeCloud[], time: number, dt: number): void {
     const S = STATS.tactical.smoke;
     const live = new Set<number>();
+    const step = Math.max(0, dt);
     for (const c of clouds) {
       live.add(c.id);
       const amount = smokeAmount(c, time);
       const age = time - c.popped;
       let state = this.#clouds.get(c.id);
       if (!state) {
-        state = { owed: 0 };
+        state = { owed: 0, sparkOwed: 0, burst: age > 0.35 };
         this.#clouds.set(c.id, state);
+        if (!state.burst && age >= 0) {
+          state.burst = true;
+          this.smokePop(c.at);
+        }
         // Met already risen: filled at once, its puffs at every age.
         if (age > S.rise.value * 0.5 && amount > CLOUD_FEED_FLOOR) {
           for (let i = 0; i < Math.round(CLOUD_PUFFS * amount); i++) this.#cloudPuff(c, amount, time, Math.random());
         }
       }
       if (age < 0 || (amount <= CLOUD_FEED_FLOOR && age > S.rise.value)) continue;
+      // Canister hissing vent embers while actively billowing out.
+      const ventWindow = Math.min(S.rise.value, 1.35);
+      if (age < ventWindow) {
+        const sparkRate = 16 * (1 - age / ventWindow);
+        state.sparkOwed = Math.min(6, state.sparkOwed + sparkRate * step);
+        while (state.sparkOwed >= 1) {
+          state.sparkOwed -= 1;
+          const a = Math.random() * Math.PI * 2;
+          const rad = 0.6 + Math.random() * 1.4;
+          this.#sparks.emit({
+            p: new Vector3(c.at[0], c.at[1] + 0.14, c.at[2]),
+            v: new Vector3(Math.cos(a) * rad, 1.2 + Math.random() * 1.8, Math.sin(a) * rad),
+            life: 0.16 + Math.random() * 0.2,
+            size: 0.011 + Math.random() * 0.006,
+            gravity: 6.5,
+            drag: 2.0,
+            color: new Color(1, 0.54 + Math.random() * 0.28, 0.16),
+          });
+        }
+      }
       // Pours out fast while it swells, then only tops itself up.
-      const rate = age < S.rise.value ? (CLOUD_PUFFS * 1.4) / S.rise.value : CLOUD_PUFFS / CLOUD_PUFF_LIFE;
+      const rate = age < S.rise.value ? (CLOUD_PUFFS * 1.45) / S.rise.value : CLOUD_PUFFS / CLOUD_PUFF_LIFE;
       // However slow the frame, it is fed for all of it (a slow frame must not let it drain), up to one full cloud at once.
-      state.owed = Math.min(CLOUD_PUFFS, state.owed + rate * Math.max(0, dt));
+      state.owed = Math.min(CLOUD_PUFFS, state.owed + rate * step);
       while (state.owed >= 1) {
         state.owed -= 1;
         this.#cloudPuff(c, amount, time, 0);
@@ -1383,34 +1507,41 @@ export class Effects {
     const S = STATS.tactical.smoke;
     const age = time - cloud.popped;
     const c = smokeCentre(cloud);
-    // Where in the cloud's full shape it belongs, weighted toward the middle.
+    const layer: SmokePuffLayer = Math.random() < 0.45 ? 'core' : 'outer';
+    const rising = age < S.rise.value;
+    const prof = smokePuffProfile(layer, amount, rising);
     const u = Math.random() * Math.PI * 2;
-    const y = Math.random() * 2 - 1;
-    const r = Math.cbrt(Math.random()) * 0.92;
-    const across = Math.sqrt(1 - y * y) * r;
+    const y = layer === 'core' ? (Math.random() * 1.6 - 0.9) : (Math.random() * 1.9 - 0.85);
+    const r = layer === 'core' ? Math.cbrt(Math.random()) * 0.56 : 0.56 + Math.random() * 0.38;
+    const across = Math.sqrt(Math.max(0.04, 1 - Math.min(0.92, y * y * 0.72))) * r;
     const rx = S.width.value / 2;
     const ry = S.height.value / 2;
     const place = new Vector3(c[0] + Math.cos(u) * across * rx, c[1] + y * r * ry, c[2] + Math.sin(u) * across * rx);
-    // Still swelling: born at the canister and carried out to its place (drag 1.5 stops it about 1/1.5 of its speed on).
-    const rising = age < S.rise.value;
-    const at = rising ? new Vector3(cloud.at[0], cloud.at[1] + 0.25, cloud.at[2]) : place;
-    const v = rising ? place.clone().sub(at).multiplyScalar(1.5) : new Vector3((Math.random() - 0.5) * 0.12, 0.03 + Math.random() * 0.05, (Math.random() - 0.5) * 0.12);
+    // Still swelling: born near the canister and carried out to its place.
+    const at = rising ? new Vector3(cloud.at[0], cloud.at[1] + 0.22, cloud.at[2]) : place;
+    // Outer billows get a gentle tangential swirl + upward curl; inner core settles heavy and slow.
+    const curl = layer === 'outer' ? 0.16 : 0.05;
+    const v = rising
+      ? place.clone().sub(at).multiplyScalar(prof.drag)
+      : new Vector3(-Math.sin(u) * curl + (Math.random() - 0.5) * 0.08, prof.upward + Math.random() * 0.07, Math.cos(u) * curl + (Math.random() - 0.5) * 0.08);
     // Its last puffs last only as long as it hides anything.
     const hides = S.life.value - age - S.fade.value * CLOUD_FEED_FLOOR;
     const life = Math.max(0.6, Math.min(CLOUD_PUFF_LIFE, hides + 0.5));
-    const shade = 0.82 + Math.random() * 0.14;
+    const shade = layer === 'core' ? 0.86 + Math.random() * 0.12 : 0.92 + Math.random() * 0.1;
+    const sun = this.#sunlit(new Vector3(c[0], c[1] + 1, c[2])) * prof.sunScale;
     this.#cloud.emit({
       p: at,
       v,
       age: along * life,
       life,
-      size: 1.2 + 0.8 * Math.max(0.3, amount),
-      grow: 0.12,
-      spin: (Math.random() - 0.5) * 0.25,
-      alpha: 0.92,
-      drag: rising ? 1.5 : 0.4,
-      sun: this.#sunlit(new Vector3(c[0], c[1] + 1, c[2])),
-      color: new Color(0xc9c7c1).multiplyScalar(shade),
+      size: prof.size,
+      grow: prof.grow,
+      spin: (Math.random() - 0.5) * (layer === 'outer' ? 0.34 : 0.2),
+      alpha: prof.alpha,
+      drag: prof.drag,
+      gravity: prof.buoyancy,
+      sun,
+      color: new Color(prof.hex).multiplyScalar(shade),
     });
   }
 

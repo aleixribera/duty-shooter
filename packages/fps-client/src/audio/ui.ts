@@ -229,6 +229,38 @@ export const killLeaderVoice = (): Voice & VoiceExtras =>
     modes(d, sr, 0.095, [987.8, 1480, 1975.5, 2963.3], [1, 0.45, 0.28, 0.12], [0.28, 0.2, 0.14, 0.07], 0.82, 0.002);
   });
 
+/** Match Victory stinger: grounded low-end impact + decisive rising major-fifth resolution that punctuates the Backlit Victory reveal. */
+export const matchVictoryVoice = (): Voice & VoiceExtras =>
+  marker(
+    'matchVictory',
+    1.45,
+    0.42,
+    (d, sr, rng) => {
+      thump(d, sr, { at: 0, f0: 115, f1: 52, glideTau: 0.05, attack: 0.002, tau: 0.18, gain: 0.82 });
+      noiseBurst(d, sr, rng, { at: 0, attack: 0.0004, tau: 0.008, gain: 0.28, mode: 'highpass', freq: 5200, length: 0.03 });
+      modes(d, sr, 0.01, [587.3, 1174.7], [1, 0.32], [0.16, 0.08], 0.68, 0.002);
+      modes(d, sr, 0.11, [880, 1760], [1, 0.34], [0.18, 0.09], 0.72, 0.002);
+      modes(d, sr, 0.22, [1174.7, 1480, 1760, 2349.3], [1, 0.62, 0.52, 0.22], [0.58, 0.46, 0.42, 0.22], 0.86, 0.003);
+    },
+    36,
+  );
+
+/** Match Defeat stinger: heavy muted low thud + restrained descending minor cadence for the Defeat screen. */
+export const matchDefeatVoice = (): Voice & VoiceExtras =>
+  marker(
+    'matchDefeat',
+    1.25,
+    0.4,
+    (d, sr, rng) => {
+      thump(d, sr, { at: 0, f0: 98, f1: 42, glideTau: 0.08, attack: 0.003, tau: 0.24, gain: 0.86 });
+      noiseBurst(d, sr, rng, { at: 0, attack: 0.002, tau: 0.025, gain: 0.26, mode: 'lowpass', freq: 450, length: 0.08 });
+      modes(d, sr, 0.02, [349.2, 523.3], [1, 0.24], [0.18, 0.08], 0.62, 0.003);
+      modes(d, sr, 0.18, [293.7, 440], [1, 0.22], [0.22, 0.1], 0.66, 0.003);
+      modes(d, sr, 0.36, [220, 329.6, 440], [1, 0.38, 0.18], [0.46, 0.32, 0.18], 0.76, 0.004);
+    },
+    36,
+  );
+
 /**
  * Picks the non-positional UI audio cue for mode progression and objective events,
  * or null when the event should stay silent for the local player.
