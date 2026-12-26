@@ -135,4 +135,18 @@ describe('plants view: tiled static chunks', () => {
     restore();
     expect(k.drawn).toBe(0);
   });
+
+  it('skips spatial tiling for sparse kinds (<= 64), freezes static transforms, and skips shadows on small bushes', () => {
+    const sparse = new TiledKindView({ ...bushes(row(20, 40)), asset: 'dl-shack', lod: 'dl-shack-lod', built: true }, triangle, () => new MeshBasicNodeMaterial());
+    // 1 near + 1 lod mesh instead of per-tile meshes
+    expect(sparse.meshes.length).toBe(2);
+    expect(sparse.meshes.every((m) => m.matrixAutoUpdate === false)).toBe(true);
+    expect(sparse.meshes[0]!.castShadow).toBe(true);
+
+    const smallBush = new TiledKindView({ ...bushes(row(10, 10)), asset: 'bush-leafy', lod: 'bush-leafy-lod' }, triangle, () => new MeshBasicNodeMaterial());
+    expect(smallBush.meshes.every((m) => m.castShadow === false)).toBe(true);
+
+    const juniper = new TiledKindView({ ...bushes(row(10, 10)), asset: 'juniper', lod: 'juniper-lod' }, triangle, () => new MeshBasicNodeMaterial());
+    expect(juniper.meshes.every((m) => m.castShadow === false)).toBe(true);
+  });
 });

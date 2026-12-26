@@ -325,6 +325,8 @@ function labelMesh(label: WorldLabel): Mesh {
   const mesh = new Mesh(new PlaneGeometry((height * canvas.width) / canvas.height, height), new MeshBasicNodeMaterial({ map: texture, side: DoubleSide }));
   mesh.position.set(label.position[0], label.position[1], label.position[2]);
   mesh.rotation.y = label.yaw;
+  mesh.matrixAutoUpdate = false;
+  mesh.updateMatrix();
   return mesh;
 }
 
@@ -444,12 +446,16 @@ export class WorldView {
         // Everything near casts into the realtime shadow map: near the player it lights static surfaces more crisply than the bake, and it keeps the sun off soldiers indoors.
         mesh.castShadow = castShadow;
         mesh.receiveShadow = true;
+        mesh.matrixAutoUpdate = false;
+        mesh.updateMatrix();
         // One mesh per finish across the map draws in no useful order: its depth goes down first, so walls light only what shows.
         // Glass is see-through and a lamp's glow costs nothing to draw twice.
         const family = layout.finishes[key]!.family;
         if (family !== 'glass' && family !== 'lamp') mesh.add(depthFirst(mesh));
         return mesh;
       });
+    this.#root.matrixAutoUpdate = false;
+    this.#root.updateMatrix();
     if (content.terrain && hasDistanceDetail()) {
       // A map on terrain is too wide to draw whole: its surfaces go in blocks, the far ones with their big solids alone.
       const open = openEdges(layout.faces);
@@ -468,8 +474,21 @@ export class WorldView {
       ground.castShadow = false;
       ground.receiveShadow = true;
       const { x0, x1, z0, z1 } = content.horizon.inner;
-      this.#root.add(ground, mountains((x0 + x1) / 2, (z0 + z1) / 2, finish.color));
-      if (content.horizon.town) this.#root.add(distantTown(content.horizon.town));
+      const range = mountains((x0 + x1) / 2, (z0 + z1) / 2, finish.color);
+      const freeze = (o: Object3D) => {
+        o.traverse((n) => {
+          n.matrixAutoUpdate = false;
+          n.updateMatrix();
+        });
+      };
+      freeze(ground);
+      freeze(range);
+      this.#root.add(ground, range);
+      if (content.horizon.town) {
+        const town = distantTown(content.horizon.town);
+        freeze(town);
+        this.#root.add(town);
+      }
     }
     if (content.terrain) {
       this.terrain = new TerrainView(content.terrain, content.terrainColors ?? [0x808080], surfaceMaterial({ family: 'glass', color: 0x2a5d6e, accent: 0x2a5d6e }, baked), { layers: content.terrainLayers ?? null });
@@ -495,7 +514,12 @@ export class WorldView {
     }
     if (content.scatter) {
       const marks = grimeQuads(layout.faces, content.solids, layout.finishes, content.scatter);
-      if (marks.length > 0) this.#root.add(new Mesh(grimeGeometry(marks), grimeMaterial()));
+      if (marks.length > 0) {
+        const grime = new Mesh(grimeGeometry(marks), grimeMaterial());
+        grime.matrixAutoUpdate = false;
+        grime.updateMatrix();
+        this.#root.add(grime);
+      }
       const strewn = scatterModels(layout.faces, content.solids, content.scatter);
       // Strewn rocks and shrubs are for the eye alone: the picture's density says how many are laid out.
       const models = { ...strewn, placements: strewn.placements.filter((_, i) => keeps(i, PICTURE.scatterDensity)) };
@@ -559,15 +583,21 @@ export class WorldView {
       const mesh = new Mesh(merged, gridMaterial(material));
       mesh.castShadow = true;
       mesh.receiveShadow = true;
+      mesh.matrixAutoUpdate = false;
+      mesh.updateMatrix();
       this.#root.add(mesh);
     }
     for (const label of content.labels ?? []) this.#root.add(labelMesh(label));
     if (content.populationSign) {
       this.#sign = new PopulationSign(content.populationSign);
+      this.#sign.mesh.matrixAutoUpdate = false;
+      this.#sign.mesh.updateMatrix();
       this.#root.add(this.#sign.mesh);
     }
     for (const stencil of content.stencils ?? []) {
       const { mesh, map } = stencilMesh(stencil);
+      mesh.matrixAutoUpdate = false;
+      mesh.updateMatrix();
       this.#stencilMaps.push(map);
       this.#root.add(mesh);
     }
@@ -748,9 +778,14 @@ export class WorldView {
     if (this.#plantsAt) this.#plants?.update(this.#plantsAt);
   }
 
-  /** For the warm-up frame: every plant that casts a shadow on show (see `PlantsView.showCasters`). Returns what puts them back. */
+  /** For the warm-up frame: every plant that casts a shadow and every surface block on show. Returns what puts them back. */
   showPlants(): () => void {
-    return this.#plants?.showCasters() ?? (() => undefined);
+    const restorePlants = this.#plants?.showCasters() ?? (() => undefined);
+    const restoreBlocks = this.#surfaceBlocks?.showAll() ?? (() => undefined);
+    return () => {
+      restorePlants();
+      restoreBlocks();
+    };
   }
 
   /** Redraws the shadow map on the next frame, whatever its refresh rate. */

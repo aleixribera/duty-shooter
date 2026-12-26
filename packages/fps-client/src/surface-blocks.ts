@@ -76,6 +76,8 @@ export class SurfaceBlocks {
   readonly #blocks: { readonly block: DrawnBlock; near: boolean | null }[];
 
   constructor(blocks: readonly DrawnBlock[]) {
+    this.root.matrixAutoUpdate = false;
+    this.root.updateMatrix();
     this.#blocks = blocks.map((block) => ({ block, near: null }));
     for (const { block } of this.#blocks) this.root.add(...block.near, ...block.far);
   }
@@ -91,5 +93,24 @@ export class SurfaceBlocks {
       for (const m of b.block.near) m.visible = near;
       for (const m of b.block.far) m.visible = !near;
     }
+  }
+
+  /** Shows every block's near and far meshes (culling off) for the warm-up frame so no finish compiles mid-flight. */
+  showAll(): () => void {
+    const restore: (() => void)[] = [];
+    for (const { block } of this.#blocks) {
+      for (const m of [...block.near, ...block.far]) {
+        const { visible, frustumCulled } = m;
+        m.visible = true;
+        m.frustumCulled = false;
+        restore.push(() => {
+          m.visible = visible;
+          m.frustumCulled = frustumCulled;
+        });
+      }
+    }
+    return () => {
+      for (const put of restore) put();
+    };
   }
 }

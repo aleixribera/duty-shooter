@@ -287,14 +287,17 @@ class Kinds {
   }
 }
 
-/** Rocks under 6 m are left out past 300 m, as the surfaces' far blocks leave out their solids (ticket 10). */
+/** Rocks under 6 m are left out past 240 m, as the surfaces' far blocks leave out their solids (ticket 10). */
 const SMALL_ROCK = 6;
-const FAR_SMALL = 300;
-const FAR = 2000;
+const FAR_SMALL = 240;
+/** Large rocks and tree crowns past these ranges are sub-pixel in distance haze; alpine pines stay visible across the skyline. */
+const FAR_ROCK = 580;
+const FAR_PINE_CROWN = 1000;
+const FAR_BROADLEAF_CROWN = 650;
 /** A trunk past this is under a pixel wide, and its crown stands over it. */
-const FAR_TRUNK = 400;
+const FAR_TRUNK = 240;
 
-const rockKind = (asset: string, small: boolean, layer: string): Omit<PlantKind, 'instances'> => ({ asset, lod: `${asset}-lod`, near: 28, far: small ? FAR_SMALL : FAR, thin: false, sway: 0, layer });
+const rockKind = (asset: string, small: boolean, layer: string): Omit<PlantKind, 'instances'> => ({ asset, lod: `${asset}-lod`, near: 24, far: small ? FAR_SMALL : FAR_ROCK, thin: false, sway: 0, layer });
 
 /**
  * The ground photo layer a rock wears (ticket 78), by the Region it stands in:
@@ -307,18 +310,18 @@ function rockLayer(asset: string, region: RegionId): string {
   return region === 'mutant-jungle' ? 'moss' : 'boulder';
 }
 const KIND = {
-  'pine-trunk': { asset: 'pine-trunk', lod: 'pine-trunk-lod', near: 24, far: FAR_TRUNK, thin: false, sway: 0 },
-  'pine-crown': { asset: 'pine-crown', lod: 'pine-crown-lod', near: 32, far: FAR, thin: false, sway: 0.002 },
-  'broadleaf-trunk': { asset: 'broadleaf-trunk', lod: 'broadleaf-trunk-lod', near: 24, far: FAR_TRUNK, thin: false, sway: 0 },
-  'broadleaf-crown': { asset: 'broadleaf-crown', lod: 'broadleaf-crown-lod', near: 32, far: FAR, thin: false, sway: 0.002 },
-  'bush-leafy': { asset: 'bush-leafy', lod: 'bush-leafy-lod', near: 18, far: 200, thin: false, sway: 0.03 },
-  'bush-dry': { asset: 'bush-dry', lod: 'bush-dry-lod', near: 18, far: 200, thin: false, sway: 0.03 },
-  juniper: { asset: 'juniper', lod: 'juniper-lod', near: 18, far: 200, thin: false, sway: 0.02 },
-  fern: { asset: 'fern', lod: 'fern-lod', near: 14, far: 100, thin: true, sway: 0.05 },
-  'grass-tall': { asset: 'grass-tall', lod: 'grass-tall-lod', near: 14, far: 110, thin: true, sway: 0.07 },
-  'grass-dry': { asset: 'grass-dry', lod: 'grass-dry-lod', near: 14, far: 110, thin: true, sway: 0.07 },
-  tuft: { asset: 'tuft', lod: null, near: 32, far: 32, thin: true, sway: 0.08 },
-  'tuft-dry': { asset: 'tuft-dry', lod: null, near: 32, far: 32, thin: true, sway: 0.08 },
+  'pine-trunk': { asset: 'pine-trunk', lod: 'pine-trunk-lod', near: 20, far: FAR_TRUNK, thin: false, sway: 0 },
+  'pine-crown': { asset: 'pine-crown', lod: 'pine-crown-lod', near: 26, far: FAR_PINE_CROWN, thin: false, sway: 0.002 },
+  'broadleaf-trunk': { asset: 'broadleaf-trunk', lod: 'broadleaf-trunk-lod', near: 20, far: FAR_TRUNK, thin: false, sway: 0 },
+  'broadleaf-crown': { asset: 'broadleaf-crown', lod: 'broadleaf-crown-lod', near: 26, far: FAR_BROADLEAF_CROWN, thin: false, sway: 0.002 },
+  'bush-leafy': { asset: 'bush-leafy', lod: 'bush-leafy-lod', near: 16, far: 160, thin: false, sway: 0.03 },
+  'bush-dry': { asset: 'bush-dry', lod: 'bush-dry-lod', near: 16, far: 160, thin: false, sway: 0.03 },
+  juniper: { asset: 'juniper', lod: 'juniper-lod', near: 16, far: 160, thin: false, sway: 0.02 },
+  fern: { asset: 'fern', lod: 'fern-lod', near: 12, far: 75, thin: true, sway: 0.05 },
+  'grass-tall': { asset: 'grass-tall', lod: 'grass-tall-lod', near: 12, far: 80, thin: true, sway: 0.07 },
+  'grass-dry': { asset: 'grass-dry', lod: 'grass-dry-lod', near: 12, far: 80, thin: true, sway: 0.07 },
+  tuft: { asset: 'tuft', lod: null, near: 28, far: 28, thin: true, sway: 0.08 },
+  'tuft-dry': { asset: 'tuft-dry', lod: null, near: 28, far: 28, thin: true, sway: 0.08 },
 } as const satisfies Record<string, Omit<PlantKind, 'instances'>>;
 
 export interface PlantLayout {

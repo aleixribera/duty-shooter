@@ -159,12 +159,11 @@ type N3 = ReturnType<typeof vec3>;
  * - `leaf`: cards showing the foliage atlas, cut to the leaves' outline,
  *   lit as foliage (see `foliageLit`), their leaves fluttering.
  */
-function plantMaterial(kind: 'solid' | 'leaf' | 'rock' | 'built', atlas: Texture | null, rockLayer = ROCK_LAYER): Material {
+function plantMaterial(kind: 'solid' | 'leaf' | 'rock' | 'built', atlas: Texture | null, rockLayer = ROCK_LAYER, bakedStatic = false): Material {
   // x: snow, y: the plant's own phase in the wind, z: metres its sway reaches per square metre of the model's height.
-  const extra = attribute<'vec3'>('plantExtra', 'vec3');
   const base = attribute<'vec4'>('plantColor', 'vec4');
   const crease = kind === 'built' ? BUILT_CREASE : CREASE;
-  let own = base.xyz.mul(attribute<'vec3'>('plantTint', 'vec3')).mul(mix(float(1 - crease), float(1), base.w));
+  let own = (bakedStatic ? base.xyz : base.xyz.mul(attribute<'vec3'>('plantTint', 'vec3'))).mul(mix(float(1 - crease), float(1), base.w));
   let glow: N3 | null = null;
   if (kind === 'built') {
     // u: the part's photo layer (plus a half), or below 0 for none; v: its glow.
@@ -193,6 +192,10 @@ function plantMaterial(kind: 'solid' | 'leaf' | 'rock' | 'built', atlas: Texture
     const photo = read(p.z as N, p.y.negate() as N).mul(ws.x).add(read(p.x as N, p.z as N).mul(ws.y)).add(read(p.x as N, p.y.negate() as N).mul(ws.z));
     own = own.mul(photo.div(max(vec3(...mean), vec3(0.01, 0.01, 0.01))).clamp(0, 3));
   }
+  if (bakedStatic) {
+    return openGroundLit(own, glow ?? undefined);
+  }
+  const extra = attribute<'vec3'>('plantExtra', 'vec3');
   // A leaf's normal is its plant's volume, the same from either side of the card.
   const normal = kind === 'leaf' ? normalWorldGeometry : normalWorld;
   // Snow lies on what faces up; on leaves only the crown's top, and never hiding the needles under it.
@@ -265,6 +268,8 @@ class Level {
     this.mesh.castShadow = shadow;
     this.mesh.receiveShadow = true;
     this.mesh.count = 0;
+    this.mesh.matrixAutoUpdate = false;
+    this.mesh.updateMatrix();
   }
 
   /** Puts plant `p` of `data` in slot `slot`. */
@@ -416,8 +421,19 @@ export class KindView {
 
 /** Metres a side of the spatial tiles for pre-built static plant chunks. */
 const CHUNK_TILE = 64;
-/** Tiles a side of a far-LOD block (256 m × 256 m): one draw call for far trees and rocks. */
-const CHUNK_BLOCK = 4;
+/** Tiles a side of a mid-LOD quadrant (128 m × 128 m). */
+const CHUNK_QUAD = 2;
+/** Quadrants a side of a far-LOD block (256 m × 256 m): keeps frustum culling tight while cutting far draws. */
+const CHUNK_BLOCK = 2;
+/** Sparse localized kinds (<= 64 instances within 160 m) skip spatial tiling and use 1 near + 1 lod mesh. */
+const SINGLE_TILE_LIMIT = 64;
+const SINGLE_TILE_SPAN = 160;
+/** Metres a side of merged static built-kit cells (tight 128 m cells keep shadow/frustum culling and near-LOD crisp). */
+const BUILT_MERGE_CELL = 128;
+const BUILT_MERGED_REGULAR_NEAR = 110;
+const BUILT_MERGED_LANDMARK_NEAR = 160;
+/** Small soft-cover bushes skip casting shadows to trim shadow-pass draws while hard cover, trees, and buildings keep them. */
+const skipsShadow = (kind: PlantKind): boolean => kind.thin || kind.asset.startsWith('bush-') || kind.asset === 'juniper';
 /**
  * Maximum instances per static chunk mesh: keeps every chunk under the 64 kB
  * uniform-buffer threshold so all chunks of a kind share one shader variant
@@ -464,6 +480,8 @@ function buildStaticMeshes(
     mesh.receiveShadow = true;
     mesh.count = count;
     mesh.visible = false;
+    mesh.matrixAutoUpdate = false;
+    mesh.updateMatrix();
     for (let slot = 0; slot < count; slot++) {
       const p = indices[start + slot]!;
       const o = p * PLANT_STRIDE;
@@ -497,7 +515,7 @@ interface PlantTile {
   readonly lodMeshes: readonly InstancedMesh[] | null;
 }
 
-interface PlantBlock {
+interface PlantQuad {
   readonly x0: number;
   readonly x1: number;
   readonly y0: number;
@@ -508,11 +526,23 @@ interface PlantBlock {
   readonly lodMeshes: readonly InstancedMesh[] | null;
 }
 
+interface PlantBlock {
+  readonly x0: number;
+  readonly x1: number;
+  readonly y0: number;
+  readonly y1: number;
+  readonly z0: number;
+  readonly z1: number;
+  readonly quads: readonly PlantQuad[];
+  readonly lodMeshes: readonly InstancedMesh[] | null;
+}
+
 /**
  * One kind of plant laid out as pre-built static spatial tile chunks (64 m near
- * tiles grouped into 256 m far-LOD blocks). After initial build, camera movement
- * only toggles `.visible` — zero `queue.writeBuffer` uploads and zero
- * `computeBoundingSphere()` calls during play, plus per-tile frustum culling.
+ * tiles grouped into 128 m mid-LOD quadrants and 256 m far-LOD blocks; sparse
+ * localized kinds use a single near + lod mesh). After initial build, camera
+ * movement only toggles `.visible` — zero `queue.writeBuffer` uploads and zero
+ * `computeBoundingSphere()` calls during play, plus tight per-tile frustum culling.
  * Exported for tests.
  */
 export class TiledKindView {
@@ -530,10 +560,27 @@ export class TiledKindView {
     const quality = PICTURE;
     const density = kind.thin ? quality.scatterDensity : 1;
     this.#reach = kind.thin ? quality.scatterDistance : Math.max(1, quality.scatterDistance);
-    this.#shadow = !kind.thin;
+    this.#shadow = !skipsShadow(kind);
     const nearGeom = geometry(kind.asset);
     const lodGeom = kind.lod ? geometry(kind.lod) : null;
     const mat = material(kind);
+
+    let singleTile = false;
+    if (count > 0 && count <= SINGLE_TILE_LIMIT) {
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minZ = Infinity;
+      let maxZ = -Infinity;
+      for (let p = 0; p < count; p++) {
+        const px = kind.instances[p * PLANT_STRIDE]!;
+        const pz = kind.instances[p * PLANT_STRIDE + 2]!;
+        if (px < minX) minX = px;
+        if (px > maxX) maxX = px;
+        if (pz < minZ) minZ = pz;
+        if (pz > maxZ) maxZ = pz;
+      }
+      singleTile = kind.built === true || Math.max(maxX - minX, maxZ - minZ) <= SINGLE_TILE_SPAN;
+    }
 
     type RawTile = { ti: number; tj: number; x0: number; x1: number; y0: number; y1: number; z0: number; z1: number; indices: number[] };
     const tileMap = new Map<string, RawTile>();
@@ -543,9 +590,9 @@ export class TiledKindView {
       const px = kind.instances[o]!;
       const py = kind.instances[o + 1]!;
       const pz = kind.instances[o + 2]!;
-      const ti = Math.floor(px / CHUNK_TILE);
-      const tj = Math.floor(pz / CHUNK_TILE);
-      const key = `${ti},${tj}`;
+      const ti = singleTile ? 0 : Math.floor(px / CHUNK_TILE);
+      const tj = singleTile ? 0 : Math.floor(pz / CHUNK_TILE);
+      const key = singleTile ? '0,0' : `${ti},${tj}`;
       let t = tileMap.get(key);
       if (!t) {
         t = { ti, tj, x0: px, x1: px, y0: py, y1: py, z0: pz, z1: pz, indices: [] };
@@ -561,17 +608,28 @@ export class TiledKindView {
       t.indices.push(p);
     }
 
-    const blockMap = new Map<string, RawTile[]>();
+    type RawQuad = { qi: number; qj: number; tiles: RawTile[] };
+    const quadMap = new Map<string, RawQuad>();
     for (const t of tileMap.values()) {
-      const bi = Math.floor(t.ti / CHUNK_BLOCK);
-      const bj = Math.floor(t.tj / CHUNK_BLOCK);
-      const key = `${bi},${bj}`;
-      const list = blockMap.get(key);
-      if (list) list.push(t);
-      else blockMap.set(key, [t]);
+      const qi = Math.floor(t.ti / CHUNK_QUAD);
+      const qj = Math.floor(t.tj / CHUNK_QUAD);
+      const key = `${qi},${qj}`;
+      let q = quadMap.get(key);
+      if (!q) quadMap.set(key, (q = { qi, qj, tiles: [] }));
+      q.tiles.push(t);
     }
 
-    for (const rawTiles of blockMap.values()) {
+    const blockMap = new Map<string, RawQuad[]>();
+    for (const q of quadMap.values()) {
+      const bi = Math.floor(q.qi / CHUNK_BLOCK);
+      const bj = Math.floor(q.qj / CHUNK_BLOCK);
+      const key = `${bi},${bj}`;
+      const list = blockMap.get(key);
+      if (list) list.push(q);
+      else blockMap.set(key, [q]);
+    }
+
+    for (const rawQuads of blockMap.values()) {
       let bx0 = Infinity;
       let bx1 = -Infinity;
       let by0 = Infinity;
@@ -579,37 +637,62 @@ export class TiledKindView {
       let bz0 = Infinity;
       let bz1 = -Infinity;
       const blockIndices: number[] = [];
-      const tiles: PlantTile[] = [];
-      for (const rt of rawTiles) {
-        if (rt.x0 < bx0) bx0 = rt.x0;
-        if (rt.x1 > bx1) bx1 = rt.x1;
-        if (rt.y0 < by0) by0 = rt.y0;
-        if (rt.y1 > by1) by1 = rt.y1;
-        if (rt.z0 < bz0) bz0 = rt.z0;
-        if (rt.z1 > bz1) bz1 = rt.z1;
-        const nearMeshes = buildStaticMeshes(nearGeom, mat, kind.instances, rt.indices, kind.sway, this.#shadow);
-        const lodMeshes = lodGeom ? buildStaticMeshes(lodGeom, mat, kind.instances, rt.indices, kind.sway, false) : null;
-        for (const m of nearMeshes) {
-          this.meshes.push(m);
-          if (!this.#firstNear) this.#firstNear = m;
+      const quads: PlantQuad[] = [];
+      for (const rq of rawQuads) {
+        let qx0 = Infinity;
+        let qx1 = -Infinity;
+        let qy0 = Infinity;
+        let qy1 = -Infinity;
+        let qz0 = Infinity;
+        let qz1 = -Infinity;
+        const quadIndices: number[] = [];
+        const tiles: PlantTile[] = [];
+        for (const rt of rq.tiles) {
+          if (rt.x0 < qx0) qx0 = rt.x0;
+          if (rt.x1 > qx1) qx1 = rt.x1;
+          if (rt.y0 < qy0) qy0 = rt.y0;
+          if (rt.y1 > qy1) qy1 = rt.y1;
+          if (rt.z0 < qz0) qz0 = rt.z0;
+          if (rt.z1 > qz1) qz1 = rt.z1;
+          const nearMeshes = buildStaticMeshes(nearGeom, mat, kind.instances, rt.indices, kind.sway, this.#shadow);
+          const lodMeshes = lodGeom ? buildStaticMeshes(lodGeom, mat, kind.instances, rt.indices, kind.sway, false) : null;
+          for (const m of nearMeshes) {
+            this.meshes.push(m);
+            if (!this.#firstNear) this.#firstNear = m;
+          }
+          if (lodMeshes) {
+            for (const m of lodMeshes) {
+              this.meshes.push(m);
+              if (!this.#firstLod) this.#firstLod = m;
+            }
+            for (const idx of rt.indices) quadIndices.push(idx);
+          }
+          tiles.push({ x0: rt.x0, x1: rt.x1, y0: rt.y0, y1: rt.y1, z0: rt.z0, z1: rt.z1, nearMeshes, lodMeshes });
         }
-        if (lodMeshes) {
-          for (const m of lodMeshes) {
+        if (qx0 < bx0) bx0 = qx0;
+        if (qx1 > bx1) bx1 = qx1;
+        if (qy0 < by0) by0 = qy0;
+        if (qy1 > by1) by1 = qy1;
+        if (qz0 < bz0) bz0 = qz0;
+        if (qz1 > bz1) bz1 = qz1;
+        for (const idx of quadIndices) blockIndices.push(idx);
+        const quadLod = lodGeom && tiles.length > 1 ? buildStaticMeshes(lodGeom, mat, kind.instances, quadIndices, kind.sway, false) : null;
+        if (quadLod) {
+          for (const m of quadLod) {
             this.meshes.push(m);
             if (!this.#firstLod) this.#firstLod = m;
           }
-          for (const idx of rt.indices) blockIndices.push(idx);
         }
-        tiles.push({ x0: rt.x0, x1: rt.x1, y0: rt.y0, y1: rt.y1, z0: rt.z0, z1: rt.z1, nearMeshes, lodMeshes });
+        quads.push({ x0: qx0, x1: qx1, y0: qy0, y1: qy1, z0: qz0, z1: qz1, tiles, lodMeshes: quadLod });
       }
-      const blockLod = lodGeom && tiles.length > 1 ? buildStaticMeshes(lodGeom, mat, kind.instances, blockIndices, kind.sway, false) : null;
+      const blockLod = lodGeom && quads.length > 1 ? buildStaticMeshes(lodGeom, mat, kind.instances, blockIndices, kind.sway, false) : null;
       if (blockLod) {
         for (const m of blockLod) {
           this.meshes.push(m);
           if (!this.#firstLod) this.#firstLod = m;
         }
       }
-      this.#blocks.push({ x0: bx0, x1: bx1, y0: by0, y1: by1, z0: bz0, z1: bz1, tiles, lodMeshes: blockLod });
+      this.#blocks.push({ x0: bx0, x1: bx1, y0: by0, y1: by1, z0: bz0, z1: bz1, quads, lodMeshes: blockLod });
     }
   }
 
@@ -619,7 +702,7 @@ export class TiledKindView {
     if (this.#firstLod) this.#firstLod.visible = true;
   }
 
-  /** Toggles tile/block visibility around `(x, y, z)` at magnification `zoom` without touching any GPU buffers. */
+  /** Toggles tile/quad/block visibility around `(x, y, z)` at magnification `zoom` without touching any GPU buffers. */
   update(x: number, y: number, z: number, zoom = 1): void {
     const far = this.#kind.far * zoom * this.#reach;
     const near = this.#kind.near * zoom * this.#reach;
@@ -629,29 +712,53 @@ export class TiledKindView {
       const bd2 = boxDist2(block.x0, block.x1, block.y0, block.y1, block.z0, block.z1, x, y, z);
       if (bd2 > far2) {
         if (block.lodMeshes) setMeshesVisible(block.lodMeshes, false);
-        for (const t of block.tiles) {
-          setMeshesVisible(t.nearMeshes, false);
-          if (t.lodMeshes) setMeshesVisible(t.lodMeshes, false);
+        for (const q of block.quads) {
+          if (q.lodMeshes) setMeshesVisible(q.lodMeshes, false);
+          for (const t of q.tiles) {
+            setMeshesVisible(t.nearMeshes, false);
+            if (t.lodMeshes) setMeshesVisible(t.lodMeshes, false);
+          }
         }
       } else if (block.lodMeshes && bd2 > near2) {
         setMeshesVisible(block.lodMeshes, true);
-        for (const t of block.tiles) {
-          setMeshesVisible(t.nearMeshes, false);
-          if (t.lodMeshes) setMeshesVisible(t.lodMeshes, false);
+        for (const q of block.quads) {
+          if (q.lodMeshes) setMeshesVisible(q.lodMeshes, false);
+          for (const t of q.tiles) {
+            setMeshesVisible(t.nearMeshes, false);
+            if (t.lodMeshes) setMeshesVisible(t.lodMeshes, false);
+          }
         }
       } else {
         if (block.lodMeshes) setMeshesVisible(block.lodMeshes, false);
-        for (const t of block.tiles) {
-          const td2 = boxDist2(t.x0, t.x1, t.y0, t.y1, t.z0, t.z1, x, y, z);
-          if (td2 > far2) {
-            setMeshesVisible(t.nearMeshes, false);
-            if (t.lodMeshes) setMeshesVisible(t.lodMeshes, false);
-          } else if (td2 <= near2 || !t.lodMeshes) {
-            setMeshesVisible(t.nearMeshes, true);
-            if (t.lodMeshes) setMeshesVisible(t.lodMeshes, false);
+        for (const q of block.quads) {
+          const qd2 = boxDist2(q.x0, q.x1, q.y0, q.y1, q.z0, q.z1, x, y, z);
+          if (qd2 > far2) {
+            if (q.lodMeshes) setMeshesVisible(q.lodMeshes, false);
+            for (const t of q.tiles) {
+              setMeshesVisible(t.nearMeshes, false);
+              if (t.lodMeshes) setMeshesVisible(t.lodMeshes, false);
+            }
+          } else if (q.lodMeshes && qd2 > near2) {
+            setMeshesVisible(q.lodMeshes, true);
+            for (const t of q.tiles) {
+              setMeshesVisible(t.nearMeshes, false);
+              if (t.lodMeshes) setMeshesVisible(t.lodMeshes, false);
+            }
           } else {
-            setMeshesVisible(t.nearMeshes, false);
-            setMeshesVisible(t.lodMeshes, true);
+            if (q.lodMeshes) setMeshesVisible(q.lodMeshes, false);
+            for (const t of q.tiles) {
+              const td2 = boxDist2(t.x0, t.x1, t.y0, t.y1, t.z0, t.z1, x, y, z);
+              if (td2 > far2) {
+                setMeshesVisible(t.nearMeshes, false);
+                if (t.lodMeshes) setMeshesVisible(t.lodMeshes, false);
+              } else if (td2 <= near2 || !t.lodMeshes) {
+                setMeshesVisible(t.nearMeshes, true);
+                if (t.lodMeshes) setMeshesVisible(t.lodMeshes, false);
+              } else {
+                setMeshesVisible(t.nearMeshes, false);
+                setMeshesVisible(t.lodMeshes, true);
+              }
+            }
           }
         }
       }
@@ -678,14 +785,137 @@ export class TiledKindView {
   }
 }
 
+interface MergedBuiltCell {
+  readonly x0: number;
+  readonly x1: number;
+  readonly y0: number;
+  readonly y1: number;
+  readonly z0: number;
+  readonly z1: number;
+  readonly near: number;
+  readonly far: number;
+  readonly count: number;
+  readonly nearMesh: Mesh;
+  readonly lodMesh: Mesh | null;
+}
+
+/** Bakes a single built-kit instance into world-space geometry with tint folded into `plantColor`. */
+function bakeBuiltInstance(source: BufferGeometry, data: Float32Array, p: number): BufferGeometry {
+  const o = p * PLANT_STRIDE;
+  at.set(data[o]!, data[o + 1]!, data[o + 2]!);
+  turn.setFromAxisAngle(up, data[o + 3]!);
+  size.set(data[o + 4]!, data[o + 5]!, data[o + 6]!);
+  const g = source.clone().applyMatrix4(matrix.compose(at, turn, size));
+  const c = data[o + 7]!;
+  tint.setRGB(((c >> 16) & 0xff) / 255, ((c >> 8) & 0xff) / 255, (c & 0xff) / 255).convertSRGBToLinear();
+  const colorAttr = g.getAttribute('plantColor') as BufferAttribute;
+  const arr = colorAttr.array as Float32Array;
+  for (let i = 0; i < arr.length; i += 4) {
+    arr[i] = arr[i]! * tint.r;
+    arr[i + 1] = arr[i + 1]! * tint.g;
+    arr[i + 2] = arr[i + 2]! * tint.b;
+  }
+  return g;
+}
+
+/**
+ * Merges sparse static built-kit kinds (`kind.built && count <= 64`, ~67 region
+ * kinds on Zero Island) into per-cell static meshes (split into landmark vs
+ * regular bands) so an entire region draws in 1-2 draw calls instead of 15-20.
+ */
+function buildMergedBuiltCells(
+  kinds: readonly PlantKind[],
+  geometryOf: (k: PlantKind, name: string) => BufferGeometry,
+  material: Material,
+): MergedBuiltCell[] {
+  type Bucket = {
+    x0: number;
+    x1: number;
+    y0: number;
+    y1: number;
+    z0: number;
+    z1: number;
+    near: number;
+    far: number;
+    count: number;
+    nearParts: BufferGeometry[];
+    lodParts: BufferGeometry[];
+  };
+  const buckets = new Map<string, Bucket>();
+  for (const k of kinds) {
+    const count = k.instances.length / PLANT_STRIDE;
+    const nearGeom = geometryOf(k, k.asset);
+    const lodGeom = k.lod ? geometryOf(k, k.lod) : nearGeom;
+    const band = k.far > 700 ? 'landmark' : 'regular';
+    for (let p = 0; p < count; p++) {
+      const o = p * PLANT_STRIDE;
+      const px = k.instances[o]!;
+      const py = k.instances[o + 1]!;
+      const pz = k.instances[o + 2]!;
+      const cx = Math.floor(px / BUILT_MERGE_CELL);
+      const cz = Math.floor(pz / BUILT_MERGE_CELL);
+      const key = `${band}:${cx},${cz}`;
+      let b = buckets.get(key);
+      if (!b) {
+        b = { x0: px, x1: px, y0: py, y1: py, z0: pz, z1: pz, near: k.near, far: k.far, count: 0, nearParts: [], lodParts: [] };
+        buckets.set(key, b);
+      } else {
+        if (px < b.x0) b.x0 = px;
+        if (px > b.x1) b.x1 = px;
+        if (py < b.y0) b.y0 = py;
+        if (py > b.y1) b.y1 = py;
+        if (pz < b.z0) b.z0 = pz;
+        if (pz > b.z1) b.z1 = pz;
+        if (k.near > b.near) b.near = k.near;
+        if (k.far > b.far) b.far = k.far;
+      }
+      b.count++;
+      b.nearParts.push(bakeBuiltInstance(nearGeom, k.instances, p));
+      b.lodParts.push(bakeBuiltInstance(lodGeom, k.instances, p));
+    }
+  }
+  const cells: MergedBuiltCell[] = [];
+  for (const [key, b] of buckets) {
+    const nearCap = key.startsWith('landmark:') ? BUILT_MERGED_LANDMARK_NEAR : BUILT_MERGED_REGULAR_NEAR;
+    const near = Math.min(b.near, nearCap);
+    const nearMerged = b.nearParts.length > 1 ? mergeGeometries(b.nearParts, false)! : b.nearParts[0]!;
+    if (b.nearParts.length > 1) for (const g of b.nearParts) g.dispose();
+    nearMerged.computeBoundingSphere();
+    const nearMesh = new Mesh(nearMerged, material);
+    nearMesh.castShadow = true;
+    nearMesh.receiveShadow = true;
+    nearMesh.visible = false;
+    nearMesh.matrixAutoUpdate = false;
+    nearMesh.updateMatrix();
+
+    let lodMesh: Mesh | null = null;
+    if (b.lodParts.length > 0) {
+      const lodMerged = b.lodParts.length > 1 ? mergeGeometries(b.lodParts, false)! : b.lodParts[0]!;
+      if (b.lodParts.length > 1) for (const g of b.lodParts) g.dispose();
+      lodMerged.computeBoundingSphere();
+      lodMesh = new Mesh(lodMerged, material);
+      lodMesh.castShadow = false;
+      lodMesh.receiveShadow = true;
+      lodMesh.visible = false;
+      lodMesh.matrixAutoUpdate = false;
+      lodMesh.updateMatrix();
+    }
+    cells.push({ x0: b.x0, x1: b.x1, y0: b.y0, y1: b.y1, z0: b.z0, z1: b.z1, near, far: b.far, count: b.count, nearMesh, lodMesh });
+  }
+  return cells;
+}
+
 export class PlantsView {
   readonly root = new Group();
   /** Settles once the kit has loaded and its meshes are in `root` (or it failed, which leaves no plants). */
   readonly loaded: Promise<void>;
   #kinds: TiledKindView[] = [];
+  #builtCells: MergedBuiltCell[] = [];
 
   constructor(plants: Plants) {
     this.root.name = 'plants';
+    this.root.matrixAutoUpdate = false;
+    this.root.updateMatrix();
     this.loaded = this.#load(plants).catch((error: unknown) => console.error(`Plants failed to load: ${String(error)}`));
   }
 
@@ -696,23 +926,38 @@ export class PlantsView {
     const scenes = new Map(urls.map((u, i) => [u, files[i]!.scene]));
     for (const s of scenes.values()) s.updateMatrixWorld(true);
     const geometries = new Map<string, BufferGeometry>();
-    const materials = { solid: plantMaterial('solid', null), leaf: plantMaterial('leaf', atlas), built: plantMaterial('built', null) };
+    const materials = {
+      solid: plantMaterial('solid', null),
+      leaf: plantMaterial('leaf', atlas),
+      built: plantMaterial('built', null),
+      builtStatic: plantMaterial('built', null, ROCK_LAYER, true),
+    };
     // A rock material per photo layer the rocks wear (ticket 78).
     const rocks = new Map<string, Material>();
     const rock = (layer: string) => rocks.get(layer) ?? rocks.set(layer, plantMaterial('rock', null, layer)).get(layer)!;
     const material = (k: PlantKind) => (k.built ? materials.built : /^(rock|rubble)-/.test(k.asset) ? rock(k.layer ?? ROCK_LAYER) : materials[k.asset.endsWith('-trunk') ? 'solid' : 'leaf']);
-    this.#kinds = plants.kinds
-      .filter((k) => k.instances.length > 0)
-      .map((k) => {
-        const url = k.url ?? plants.url;
-        const geometry = (name: string) => {
-          const key = `${url}#${name}`;
-          let g = geometries.get(key);
-          if (!g) geometries.set(key, (g = assetGeometry(scenes.get(url)!, name, k.built === true)));
-          return g;
-        };
-        return new TiledKindView(k, geometry, material);
-      });
+    const geometryOf = (k: PlantKind, name: string) => {
+      const url = k.url ?? plants.url;
+      const key = `${url}#${name}`;
+      let g = geometries.get(key);
+      if (!g) geometries.set(key, (g = assetGeometry(scenes.get(url)!, name, k.built === true)));
+      return g;
+    };
+    const nonEmpty = plants.kinds.filter((k) => k.instances.length > 0);
+    const sparseBuilt = nonEmpty.filter((k) => k.built === true && k.instances.length / PLANT_STRIDE <= SINGLE_TILE_LIMIT);
+    const instancedKinds = nonEmpty.filter((k) => !(k.built === true && k.instances.length / PLANT_STRIDE <= SINGLE_TILE_LIMIT));
+
+    this.#builtCells = buildMergedBuiltCells(sparseBuilt, geometryOf, materials.builtStatic);
+    for (const cell of this.#builtCells) {
+      this.root.add(cell.nearMesh);
+      if (cell.lodMesh) this.root.add(cell.lodMesh);
+    }
+    if (this.#builtCells[0]) {
+      this.#builtCells[0].nearMesh.visible = true;
+      if (this.#builtCells[0].lodMesh) this.#builtCells[0].lodMesh.visible = true;
+    }
+
+    this.#kinds = instancedKinds.map((k) => new TiledKindView(k, (name) => geometryOf(k, name), material));
     for (const k of this.#kinds) {
       for (const m of k.meshes) this.root.add(m);
       k.showInitial();
@@ -728,7 +973,7 @@ export class PlantsView {
    * Re-checks every 8 m of movement (or on zoom change) — zero GPU buffer writes.
    */
   update(position: readonly [number, number, number]): void {
-    if (this.#kinds.length === 0) return;
+    if (this.#kinds.length === 0 && this.#builtCells.length === 0) return;
     const [x, y, z] = position;
     if (this.#lastPos !== null && this.#zoom === this.#lastZoom) {
       const moved = Math.hypot(x - this.#lastPos[0], y - this.#lastPos[1], z - this.#lastPos[2]);
@@ -737,6 +982,22 @@ export class PlantsView {
     this.#lastPos = [x, y, z];
     this.#lastZoom = this.#zoom;
     for (const k of this.#kinds) k.update(x, y, z, this.#zoom);
+    const zoom = this.#zoom;
+    for (const c of this.#builtCells) {
+      const far = c.far * zoom;
+      const near = c.near * zoom;
+      const d2 = boxDist2(c.x0, c.x1, c.y0, c.y1, c.z0, c.z1, x, y, z);
+      if (d2 > far * far) {
+        c.nearMesh.visible = false;
+        if (c.lodMesh) c.lodMesh.visible = false;
+      } else if (d2 <= near * near || !c.lodMesh) {
+        c.nearMesh.visible = true;
+        if (c.lodMesh) c.lodMesh.visible = false;
+      } else {
+        c.nearMesh.visible = false;
+        c.lodMesh.visible = true;
+      }
+    }
   }
 
   /** The view's magnification (1 unscoped): the rings reach farther through a scope, from the next `update`. */
@@ -755,6 +1016,16 @@ export class PlantsView {
    */
   showCasters(): () => void {
     const restore = this.#kinds.map((k) => k.showCasters());
+    const firstBuilt = this.#builtCells[0]?.nearMesh;
+    if (firstBuilt) {
+      const { visible, frustumCulled } = firstBuilt;
+      firstBuilt.visible = true;
+      firstBuilt.frustumCulled = false;
+      restore.push(() => {
+        firstBuilt.visible = visible;
+        firstBuilt.frustumCulled = frustumCulled;
+      });
+    }
     return () => {
       for (const put of restore) put();
     };
@@ -764,6 +1035,7 @@ export class PlantsView {
   get drawn(): number {
     let n = 0;
     for (const k of this.#kinds) n += k.drawn;
+    for (const c of this.#builtCells) if (c.nearMesh.visible || c.lodMesh?.visible) n += c.count;
     return n;
   }
 }

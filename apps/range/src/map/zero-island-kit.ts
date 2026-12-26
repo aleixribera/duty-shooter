@@ -70,6 +70,30 @@ class KitKinds {
 
 const kindOf = (url: string, asset: string, near: number, far: number): Omit<PlantKind, 'instances'> => ({ asset, lod: `${asset}-lod`, near, far, thin: false, sway: 0, url, built: true });
 
+/** Iconic skyline silhouettes that stay visible across the island; smaller built pieces cap at `BUILT_FAR_CAP`. */
+const LANDMARK_FAR: Readonly<Record<string, number>> = {
+  'mj-tree': 1600,
+  'mj-temple': 1200,
+  'rh-ship': 1600,
+  'rh-crane': 1200,
+  'rh-hangar': 1200,
+  'fb-radome': 1400,
+  'fb-tower': 1200,
+  'nc-tower-a': 1500,
+  'nc-tower-b': 1500,
+  'nc-tower-c': 1500,
+  'nc-tower-d': 1500,
+  'nc-highway': 1200,
+  'gz-reactor': 1400,
+  'dl-jet': 1200,
+  'dl-hopper': 1200,
+};
+const BUILT_FAR_CAP = 600;
+const BUILT_NEAR_CAP = 200;
+const DRESS_FAR_CAP = 500;
+const SMALL_DRESS_FAR_CAP = 300;
+const dressFar = (far: number) => Math.min(far, far <= 900 ? SMALL_DRESS_FAR_CAP : DRESS_FAR_CAP);
+
 /** Stands the kit's pieces on their pads: their boxes become solids (wearing the Region's built look), each piece one instance of its model. */
 export function standPieces(b: Builder, terrain: Terrain, kit: RegionKit): { readonly kits: KitKinds; readonly modelled: number[] } {
   const kits = new KitKinds();
@@ -85,7 +109,9 @@ export function standPieces(b: Builder, terrain: Terrain, kit: RegionKit): { rea
       modelled.push(b.solids.length);
       b.turned(center, size, yaw, box.material ?? 'concrete', `built-${kit.region}`);
     }
-    kits.add(kindOf(kit.url, p.asset, piece.near, 2000), p.x, floor, p.z, p.yaw, 1, 1, 1, WHITE);
+    const far = LANDMARK_FAR[p.asset] ?? BUILT_FAR_CAP;
+    const near = Math.min(piece.near, BUILT_NEAR_CAP);
+    kits.add(kindOf(kit.url, p.asset, near, far), p.x, floor, p.z, p.yaw, 1, 1, 1, WHITE);
   }
   for (const e of kit.extra ?? []) {
     // Sunk past its lowest corner, as the cover pass sinks its pieces; a `stand` model stands on its lowest corner's ground.
@@ -99,7 +125,7 @@ export function standPieces(b: Builder, terrain: Terrain, kit: RegionKit): { rea
       modelled.push(b.solids.length);
       b.turned(box.center, box.size, box.yaw, 'concrete', `cover-${kit.region}`);
     }
-    kits.add(kindOf(kit.url, dress.asset, dress.near, dress.far), e.x, bottom, e.z, e.yaw, e.width, top - bottom, e.depth, shade(Math.sin(e.x * 1.7 + e.z)));
+    kits.add(kindOf(kit.url, dress.asset, dress.near, dressFar(dress.far)), e.x, bottom, e.z, e.yaw, e.width, top - bottom, e.depth, shade(Math.sin(e.x * 1.7 + e.z)));
   }
   return { modelled, kits };
 }
@@ -142,11 +168,12 @@ export function dressCover(terrain: Terrain, kit: RegionKit, kits: KitKinds, dre
     const dress = dressOf(kit, p);
     if (!dress) continue;
     const tint = shade(Math.sin(p.x * 1.7 + p.z * 0.9));
+    const far = dressFar(dress.far);
     if (dress.fit === 'stretch') {
-      kits.add(kindOf(kit.url, dress.asset, dress.near, dress.far), p.x, p.bottom, p.z, p.yaw, p.width, p.top - p.bottom, p.depth, tint);
+      kits.add(kindOf(kit.url, dress.asset, dress.near, far), p.x, p.bottom, p.z, p.yaw, p.width, p.top - p.bottom, p.depth, tint);
     } else {
       const { foot, height } = standing(terrain, p);
-      kits.add(kindOf(kit.url, dress.asset, dress.near, dress.far), p.x, foot, p.z, p.yaw, p.width, height, p.depth, tint);
+      kits.add(kindOf(kit.url, dress.asset, dress.near, far), p.x, foot, p.z, p.yaw, p.width, height, p.depth, tint);
     }
     modelled.push(...p.solids);
   }

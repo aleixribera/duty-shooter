@@ -106,17 +106,17 @@ describe('terrain chunks', () => {
 describe('choosing a chunk detail', () => {
   it('is finest close to and coarsest far off', () => {
     expect(chunkStep(40)).toBe(1);
-    expect(chunkStep(160)).toBe(2);
-    expect(chunkStep(300)).toBe(4);
+    expect(chunkStep(120)).toBe(2);
+    expect(chunkStep(260)).toBe(4);
     expect(chunkStep(900)).toBe(8);
   });
 
   it('holds its detail near a limit, so a player on the line does not make it flicker', () => {
-    expect(chunkStep(102)).toBe(2);
-    expect(chunkStep(102, 1)).toBe(1);
-    expect(chunkStep(98, 2)).toBe(2);
-    expect(chunkStep(80, 2)).toBe(1);
-    expect(chunkStep(125, 1)).toBe(2);
+    expect(chunkStep(74)).toBe(2);
+    expect(chunkStep(74, 1)).toBe(1);
+    expect(chunkStep(70, 2)).toBe(2);
+    expect(chunkStep(50, 2)).toBe(1);
+    expect(chunkStep(95, 1)).toBe(2);
   });
 });
 

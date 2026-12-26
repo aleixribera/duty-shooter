@@ -65,4 +65,16 @@ describe('the ground (ticket 10): chunks near, blocks of them far', () => {
     expect(after.triangles).toBe(before.triangles);
     view.dispose();
   });
+
+  it('freezes static transforms on terrain root, chunks, blocks, and sea meshes', () => {
+    const view = new TerrainView(data, [0x6b7a3a], new MeshBasicNodeMaterial());
+    expect(view.root.matrixAutoUpdate).toBe(false);
+    let checked = 0;
+    view.root.traverse((o) => {
+      expect(o.matrixAutoUpdate).toBe(false);
+      checked++;
+    });
+    expect(checked).toBeGreaterThan(10);
+    view.dispose();
+  });
 });

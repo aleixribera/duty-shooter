@@ -93,6 +93,8 @@ export function depthFirst(model: Mesh): Mesh {
   const twin = new Mesh(model.geometry, depthOnly);
   twin.name = 'depth-first';
   twin.renderOrder = -1;
+  twin.matrixAutoUpdate = false;
+  twin.updateMatrix();
   return twin;
 }
 
@@ -153,6 +155,8 @@ export async function loadMapModels(models: MapModels, finishes: Readonly<Record
   const byAsset = new Map<string, ModelPlacement[]>();
   for (const p of models.placements) byAsset.set(p.asset, [...(byAsset.get(p.asset) ?? []), p]);
   const out = new Group();
+  out.matrixAutoUpdate = false;
+  out.updateMatrix();
   const batches = new Map<string, { material: Material; geometries: BufferGeometry[] }>();
   for (const [asset, placements] of byAsset) {
     const root = scene.getObjectByName(asset);
@@ -190,6 +194,8 @@ export async function loadMapModels(models: MapModels, finishes: Readonly<Record
       const mesh = new Mesh(geometry, material);
       mesh.castShadow = true;
       mesh.receiveShadow = true;
+      mesh.matrixAutoUpdate = false;
+      mesh.updateMatrix();
       if (material === shared) mesh.add(depthFirst(mesh));
       out.add(mesh);
     }
