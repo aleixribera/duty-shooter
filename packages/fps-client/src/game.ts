@@ -2433,13 +2433,15 @@ export class Game {
           this.hud.setRangeTally(tally.fired, tally.landed);
         } else {
           this.#play('gunshot', { position: e.origin, weapon: e.weapon, ...device, when: this.#when(tickStart, e.fraction) });
-          this.#effects.shot(e.origin, e.direction, e.weapon, e.muzzle);
+          const muzzle3p = this.#players.fire(e.shooter, e.weapon);
+          const flashPos: Vec3 = muzzle3p ?? [e.origin[0] + e.direction[0] * 0.9, e.origin[1] + e.direction[1] * 0.9 - 0.12, e.origin[2] + e.direction[2] * 0.9];
+          this.#effects.shot(flashPos, e.direction, e.weapon, e.muzzle, e.origin);
           const flash = this.#worldFlashes[this.#nextWorldFlash] as Mesh;
           this.#nextWorldFlash = (this.#nextWorldFlash + 1) % this.#worldFlashes.length;
-          flash.position.set(e.origin[0] + e.direction[0] * 0.9, e.origin[1] + e.direction[1] * 0.9 - 0.12, e.origin[2] + e.direction[2] * 0.9);
+          flash.position.set(flashPos[0], flashPos[1], flashPos[2]);
           flash.quaternion.copy(this.#camera.camera.quaternion);
           this.#effects.flash(flash, e.weapon, e.muzzle);
-          this.#tracer(e, [flash.position.x, flash.position.y, flash.position.z]);
+          this.#tracer(e, flashPos);
           this.#crack(e.origin, e.direction, e.weapon, e.muzzle);
         }
         break;
@@ -2471,7 +2473,7 @@ export class Game {
         const landed = e.damage > 0 || e.killed;
         if (e.victim !== selfId && landed) {
           this.#effects.blood(e.point, dir, e.zone === 'head');
-          this.#players.hit(e.victim, dir, e.damage);
+          this.#players.hit(e.victim, dir, e.damage, e.zone);
         }
         if (landed) this.#voice(e.victim, e.victim === selfId, e.killed, e.zone === 'head', e.damage, e.point);
         if (e.shooter === selfId && e.victim !== selfId) {
@@ -2543,7 +2545,10 @@ export class Game {
         break;
       }
       case 'flashed': {
-        if (e.player !== selfId) break;
+        if (e.player !== selfId) {
+          this.#players.flash(e.player, e.duration, e.strength);
+          break;
+        }
         // The same flash told twice (a resent tick) blinds once.
         const key = -1 - e.grenade;
         if (this.#explosions.has(key)) break;

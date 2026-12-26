@@ -28,6 +28,8 @@ type State = {
   readonly reviving?: number;
   /** Killed, by a shot from this side (or by nothing that pushes). */
   readonly dead?: 'front' | 'back' | 'side' | 'none';
+  /** One-shot reaction showcase for the dev sheet. */
+  readonly reaction?: 'flinchChest' | 'flinchHead' | 'flashed' | 'fire';
 };
 
 interface Column {
@@ -72,6 +74,10 @@ function columns(id: WeaponId): Column[] {
     death('Shot back', 'back', { speed: 5, movement: 'sprint' }),
     death('Shot side', 'side', { stance: 'crouch', eyeHeight: crouch }),
     death('Dies prone', 'none', { stance: 'prone', eyeHeight: 0.4 }),
+    { name: 'Chest flinch', duration: 1.2, state: (t) => (t >= 0.78 && t < 0.82 ? { reaction: 'flinchChest' } : {}) },
+    { name: 'Head flinch', duration: 1.2, state: (t) => (t >= 0.78 && t < 0.82 ? { reaction: 'flinchHead' } : {}) },
+    { name: 'Flashed', duration: 2.0, state: (t) => (t >= 0.25 && t < 0.3 ? { reaction: 'flashed' } : {}) },
+    { name: 'Fire kick', duration: 1.2, state: (t) => (t >= 0.8 && t < 0.84 ? { ads: 1, reaction: 'fire' } : { ads: 1 }) },
   ];
 }
 
@@ -139,6 +145,10 @@ const frame = (time: number, dt: number) => {
       // The killing shot, from in front of the soldier (it faces -Z turned by its yaw), behind it or its left.
       const from = state.dead === 'front' ? 0 : state.dead === 'back' ? Math.PI : Math.PI / 2;
       if (state.dead && state.dead !== 'none') players.hit(`${row}-${i}`, [Math.sin(yaw + from), 0, Math.cos(yaw + from)], 30);
+      if (state.reaction === 'flinchChest') players.hit(`${row}-${i}`, [Math.sin(yaw), 0, Math.cos(yaw)], 38, 'body');
+      else if (state.reaction === 'flinchHead') players.hit(`${row}-${i}`, [Math.sin(yaw + 0.35), 0, Math.cos(yaw + 0.35)], 50, 'head');
+      else if (state.reaction === 'flashed') players.flash(`${row}-${i}`, 1.6, 1);
+      else if (state.reaction === 'fire') players.fire(`${row}-${i}`, weapon);
       list.push(output(`${row}-${i}`, team, [width - i * SPACING, (teams.length - 1 - row) * ROW, 0], yaw, weapon, state, t));
     });
   });

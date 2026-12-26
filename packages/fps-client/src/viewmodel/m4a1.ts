@@ -7,7 +7,7 @@
  */
 import { Group, Mesh, MeshStandardNodeMaterial, Object3D, Quaternion, Vector3 } from 'three/webgpu';
 import type { BufferGeometry, Material } from 'three/webgpu';
-import { float, mix, mx_fractal_noise_float, mx_noise_float, positionGeometry, smoothstep, vec3 } from 'three/tsl';
+import { cameraPosition, clamp, dot, float, mix, mx_fractal_noise_float, mx_noise_float, normalize, normalWorld, positionGeometry, positionWorld, pow, smoothstep, vec3 } from 'three/tsl';
 import {
   GeoBuilder,
   NX,
@@ -1120,6 +1120,8 @@ interface WornSpec {
   bump: number;
   bumpFreq: number;
   wearBias: number;
+  wearGain?: number;
+  fresnel?: number;
 }
 
 function wornMaterial(spec: WornSpec): MeshStandardNodeMaterial {
@@ -1134,13 +1136,24 @@ function wornMaterial(spec: WornSpec): MeshStandardNodeMaterial {
   const blot = mx_fractal_noise_float(p.mul(spec.blotchScale), 3, 2.0, 0.5);
   // Edge wear is a restrained change in finish, not a bright outline on every
   // bevel. Break it up with two scales of noise and leave most coating intact.
-  const wearAmt = smoothstep(0.55, 0.82, s.y.mul(0.72).add(chip.mul(0.28)).add(blot.mul(0.16)).sub(spec.wearBias)).mul(0.42);
+  const wearAmt = smoothstep(0.55, 0.82, s.y.mul(0.72).add(chip.mul(0.28)).add(blot.mul(0.16)).sub(spec.wearBias)).mul(spec.wearGain ?? 0.42);
   const base = vec3(...spec.base).mul(blot.mul(spec.blotchAmount).add(1)).mul(machining.mul(spec.metal * 0.025).add(1));
   m.colorNode = mix(base, vec3(...spec.worn), wearAmt).mul(s.x);
   m.metalnessNode = mix(float(spec.metal), float(spec.wornMetal), wearAmt);
   m.roughnessNode = mix(float(spec.rough).add(fine.mul(spec.roughVar)).add(blot.mul(spec.roughVar * 1.5)).add(machining.mul(spec.metal * 0.025)), float(spec.wornRough), wearAmt);
   m.aoNode = s.z;
   m.normalNode = bumpNormal(fine.mul(spec.bump).add(machining.mul(spec.bump * spec.metal * 0.3)));
+  // Machined metallic grazing Fresnel sheen so anodized aluminum facets and chamfers stay crisp even in shade.
+  const fresnelGain = spec.fresnel ?? 0;
+  if (fresnelGain > 0) {
+    const viewDir = normalize(cameraPosition.sub(positionWorld));
+    const n = normalWorld;
+    const ndv = clamp(dot(n, viewDir), float(0), float(1));
+    const rim = pow(float(1).sub(ndv), float(3.2));
+    const skyCatch = smoothstep(float(-0.35), float(0.85), n.y).mul(0.65).add(0.35);
+    const edgeBoost = float(1).add(wearAmt.mul(1.2));
+    m.emissiveNode = vec3(0.78, 0.84, 0.94).mul(rim.mul(skyCatch).mul(edgeBoost).mul(fresnelGain));
+  }
   // Its plain coat, which a camo's shading is measured against (camo.ts).
   m.userData['tint'] = spec.base;
   return m;
@@ -1149,34 +1162,37 @@ function wornMaterial(spec: WornSpec): MeshStandardNodeMaterial {
 function makeMaterials(): GunMaterials {
   // Black finishes are dark grey, not black: a near-black albedo on a mostly metallic surface took almost no light but its
   // highlights, so the gun read as a cut-out against the place it is held in. Anodised receiver/rails carry crisp metallic
-  // edge specular, tactical polymer stays genuinely matte, and parkerized/nitrided steel sits cleanly between them.
+  // edge specular and grazing Fresnel pickup, tactical polymer stays genuinely matte, and parkerized/nitrided steel sits cleanly between them.
   const anod = wornMaterial({
-    base: [0.078, 0.083, 0.094],
-    worn: [0.56, 0.58, 0.60],
-    metal: 0.52,
+    base: [0.105, 0.112, 0.124],
+    worn: [0.62, 0.64, 0.68],
+    metal: 0.56,
     wornMetal: 1,
-    rough: 0.34,
-    wornRough: 0.22,
+    rough: 0.30,
+    wornRough: 0.19,
     blotchScale: 40,
     blotchAmount: 0.12,
     roughVar: 0.035,
     bump: 0.000012,
     bumpFreq: 320,
-    wearBias: 0.1,
+    wearBias: 0.05,
+    wearGain: 0.5,
+    fresnel: 0.055,
   });
   const steel = wornMaterial({
-    base: [0.072, 0.075, 0.072],
-    worn: [0.46, 0.46, 0.45],
-    metal: 0.64,
+    base: [0.082, 0.085, 0.083],
+    worn: [0.48, 0.48, 0.47],
+    metal: 0.66,
     wornMetal: 1,
-    rough: 0.46,
-    wornRough: 0.26,
+    rough: 0.44,
+    wornRough: 0.25,
     blotchScale: 70,
     blotchAmount: 0.22,
     roughVar: 0.045,
     bump: 0.000018,
     bumpFreq: 420,
-    wearBias: 0.09,
+    wearBias: 0.08,
+    fresnel: 0.03,
   });
   const poly = wornMaterial({
     base: [0.044, 0.045, 0.048],
@@ -1193,25 +1209,26 @@ function makeMaterials(): GunMaterials {
     wearBias: 0.18,
   });
   const mag = wornMaterial({
-    base: [0.082, 0.086, 0.091],
-    worn: [0.48, 0.49, 0.50],
-    metal: 0.55,
+    base: [0.088, 0.092, 0.098],
+    worn: [0.50, 0.51, 0.53],
+    metal: 0.56,
     wornMetal: 1,
-    rough: 0.46,
-    wornRough: 0.28,
+    rough: 0.44,
+    wornRough: 0.26,
     blotchScale: 45,
     blotchAmount: 0.15,
     roughVar: 0.045,
     bump: 0.000012,
     bumpFreq: 300,
-    wearBias: 0.08,
+    wearBias: 0.07,
+    fresnel: 0.025,
   });
   const nitride = wornMaterial({
-    base: [0.068, 0.070, 0.075],
-    worn: [0.58, 0.58, 0.59],
+    base: [0.074, 0.077, 0.082],
+    worn: [0.60, 0.60, 0.62],
     metal: 0.78,
     wornMetal: 1,
-    rough: 0.28,
+    rough: 0.27,
     wornRough: 0.18,
     blotchScale: 60,
     blotchAmount: 0.14,
@@ -1219,6 +1236,7 @@ function makeMaterials(): GunMaterials {
     bump: 0.00001,
     bumpFreq: 300,
     wearBias: 0.05,
+    fresnel: 0.035,
   });
   const brass = new MeshStandardNodeMaterial();
   {

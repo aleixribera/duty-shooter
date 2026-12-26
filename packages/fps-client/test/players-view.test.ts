@@ -1,6 +1,6 @@
 import { createWorld, type PlayerOutput, type Solid, type Vec3 } from '@duty-shooter/fps-core';
 import { box } from '@duty-shooter/fps-core/harness';
-import { Box3, Mesh, Scene, Vector3, type Object3D } from 'three/webgpu';
+import { Box3, BoxGeometry, Mesh, Scene, Vector3, type Object3D } from 'three/webgpu';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { BODIES, CAMERA_CLEARANCE, CONTACT_SHADOW, PlayersView, SOLDIER_LEVELS, contactShadowSpec } from '../src/players-view';
 import { Soldier } from '../src/soldier';
@@ -261,6 +261,25 @@ describe('player presentation', () => {
     expect(a).toEqual(b);
     expect(a).not.toEqual(blue);
     expect(a).not.toEqual(orange);
+    view.dispose();
+  });
+
+  it('forwards 3P hit-flinch, flashbang blind pose, and fire() world muzzle through PlayersView', () => {
+    const scene = new Scene();
+    const dummyGun = () => new Mesh(new BoxGeometry(0.08, 0.08, 0.4));
+    const view = new PlayersView(scene, createWorld([]), dummyGun);
+    view.update([player('player', 'p1')], 1 / 60);
+    const muzzle = view.fire('p1', 'm4a1');
+    expect(muzzle).not.toBeNull();
+    expect(muzzle!.every(Number.isFinite)).toBe(true);
+    // Hit with zone and flashbang blind do not throw and keep transforms finite.
+    view.hit('p1', [0, 0, 1], 35, 'head');
+    view.flash('p1', 1.5, 1);
+    for (let i = 0; i < 20; i++) view.update([player('player', 'p1')], 1 / 60);
+    scene.traverse((object) => {
+      expect(object.position.toArray().every(Number.isFinite)).toBe(true);
+      expect(object.quaternion.toArray().every(Number.isFinite)).toBe(true);
+    });
     view.dispose();
   });
 });

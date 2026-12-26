@@ -647,11 +647,30 @@ export class PlayersView {
     };
   }
 
-  /** A hit landed on `victim`, travelling along `direction`: flashes it and remembers the push, which throws its body if it dies. */
-  hit(victim: PlayerId, direction: Vec3, damage: number): void {
-    this.#soldiers.get(victim)?.hitFlash();
+  /** A hit landed on `victim`, travelling along `direction`: flashes it, triggers directional upper-body flinch, and remembers the push for death falls. */
+  hit(victim: PlayerId, direction: Vec3, damage: number, zone?: string): void {
+    const soldier = this.#soldiers.get(victim);
+    if (soldier) {
+      soldier.hitFlash();
+      soldier.flinch(direction, damage, zone);
+    }
     const k = Math.min(3, damage / 12);
     this.#lastPush.set(victim, { push: [direction[0] * k, direction[1] * k, direction[2] * k], at: this.#time });
+  }
+
+  /** A flashbang blinded `victim`: triggers the 3P staggered arm-shielding-eyes pose for `duration` seconds. */
+  flash(victim: PlayerId, duration: number, strength = 1): void {
+    this.#soldiers.get(victim)?.flash(duration, strength);
+  }
+
+  /** `shooter` fired `weapon`: triggers 3P weapon kick + barrel rise and returns the world-space 3P muzzle position if visible. */
+  fire(shooter: PlayerId, weapon?: WeaponId): Vec3 | null {
+    const soldier = this.#soldiers.get(shooter);
+    if (!soldier) return null;
+    soldier.fire(weapon);
+    if (!soldier.root.visible) return null;
+    const muzzle = soldier.muzzleWorld(_place);
+    return muzzle ? [muzzle.x, muzzle.y, muzzle.z] : null;
   }
 
   /**

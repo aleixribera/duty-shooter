@@ -5,6 +5,7 @@ import {
   BufferAttribute,
   BufferGeometry,
   Color,
+  CylinderGeometry,
   Euler,
   Group,
   type Interpolant,
@@ -23,6 +24,7 @@ import { attribute, cameraPosition, clamp, dot, float, length, materialEmissive,
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { horizonColor, skyZenith, sunColor, sunDir } from './surface-materials';
+import { Spring } from './spring';
 import { KIT_RIGS } from './viewmodel/kit';
 import { LEFT_PALM, RIGHT_PALM, palmFrame } from './viewmodel/m4a1';
 
@@ -255,8 +257,18 @@ const FINGERS = new Vector3(0, -0.03, -0.1);
 const LIFT_SPEED = 2.5;
 /** The limbs and ends `#restOnGround` lifts on each side, each with a way of its own. */
 const LIFTS = 7;
-const HEEL = new Vector3(0, -0.064, 0.058);
-const TOE = new Vector3(0, -0.064, -0.128);
+const HEEL = new Vector3(0, -0.068, 0.056);
+const TOE = new Vector3(0, -0.068, -0.132);
+/** Ground-contact heel/toe offsets and sole bottom Y in ankle-local space (used by tests and ground resting). */
+export const BOOT_BOUNDS = {
+  heel: [HEEL.x, HEEL.y, HEEL.z] as readonly [number, number, number],
+  toe: [TOE.x, TOE.y, TOE.z] as readonly [number, number, number],
+  soleBottomY: -0.08,
+} as const;
+/** Shared solid dark ankle gaiter cuff geometry (baked into the single skinned body mesh: zero extra draw calls). */
+const GAITER_GEO = new CylinderGeometry(0.053, 0.063, 0.175, 12);
+/** M4A1 muzzle Z in gun space (m, matches viewmodel/m4a1.ts MUZZLE_Z). */
+const M4A1_MUZZLE: readonly [number, number, number] = [0, 0, -0.576];
 const ORIGIN = new Vector3();
 /** A clip's joint on the other side of the body, for playing it mirrored. */
 const MIRRORED = Object.fromEntries(JOINTS.map((j) => [j, (j.endsWith('L') ? `${j.slice(0, -1)}R` : j.endsWith('R') ? `${j.slice(0, -1)}L` : j) as Joint])) as Record<Joint, Joint>;
@@ -476,6 +488,19 @@ export class Soldier {
   #slopeNormal: Vec3 = [0, 1, 0];
   #slopePitch = 0;
   #slopeRoll = 0;
+  /** Directional spring-damped hit-flinch channels (upper torso pitch/yaw, head whip pitch/roll). */
+  readonly #flinchSpinePitch = new Spring(220, 18);
+  readonly #flinchSpineYaw = new Spring(200, 16);
+  readonly #flinchHeadPitch = new Spring(280, 18);
+  readonly #flinchHeadRoll = new Spring(260, 17);
+  /** 3P weapon fire kickback (m) and barrel-rise (rad) springs. */
+  readonly #recoilZ = new Spring(340, 22);
+  readonly #recoilPitch = new Spring(300, 20);
+  readonly #recoilYaw = new Spring(260, 18);
+  /** Flashbang blinded/staggered pose state: remaining duration (s), peak strength (0..1), eased weight (0..1). */
+  #blindTime = 0;
+  #blindStrength = 0;
+  #blind = 0;
   /** How far the soldier is into each clip's pose, eased, 0 to 1. */
   #crawl = 0;
   #revive = 0;
@@ -537,10 +562,19 @@ export class Soldier {
           piece.name = mesh.name;
           piece.position.copy(mesh.position);
           piece.quaternion.copy(mesh.quaternion);
-          // Trim oversized flat canoe/ski boots under ankle joints into compact tactical combat boots.
+          // Pivot-anchored combat boot refinement: keep sole bottom flush at y = -0.08 and align
+          // heel/toe cleanly so the upper, sole and cuff stay tightly seated with zero stirrup gap or heel overhang.
           if (to.name === 'ankleL' || to.name === 'ankleR') {
-            piece.scale.set(0.92, 0.96, 0.78);
-            piece.position.z *= 0.78;
+            if (slot === 'sole') {
+              piece.scale.set(0.94, 1, 0.8);
+              piece.position.set(0, 0, -0.004);
+            } else if (slot === 'strap') {
+              piece.scale.set(0.93, 1, 0.86);
+              piece.position.set(0, 0, 0.004);
+            } else {
+              piece.scale.set(0.95, 1, 0.84);
+              piece.position.set(0, 0, 0.04 * (1 - 0.84));
+            }
           }
           piece.castShadow = true;
           to.add(piece);
@@ -555,6 +589,15 @@ export class Soldier {
         this.#bones[child.name as Joint] = bone;
         this.#rest[child.name as Joint] = bone.position.clone();
         copy(child, bone);
+        // Solid dark ankle gaiter cuff sealing the trouser-to-boot-to-sole junction (merged into the single body mesh).
+        if (child.name === 'ankleL' || child.name === 'ankleR') {
+          const gaiter = new Mesh(GAITER_GEO, material('boots'));
+          gaiter.name = child.name === 'ankleL' ? 'gaiterL' : 'gaiterR';
+          gaiter.position.set(0, 0.044, 0.004);
+          gaiter.castShadow = true;
+          bone.add(gaiter);
+          this.parts.set(gaiter.name, gaiter);
+        }
       }
     };
     const hips = template.getObjectByName('hips');
@@ -637,6 +680,65 @@ export class Soldier {
 
   hitFlash(): void {
     this.#flash = 1;
+  }
+
+  /**
+   * Directional spring-damped upper-torso/head/shoulder hit-flinch.
+   * `direction` is the incoming shot's world travel vector; `zone` distinguishes
+   * headshots (sharp head whip), chest/body shots (spine snap-back), and grazing/limb hits (shoulder twist).
+   */
+  flinch(direction: Vec3, damage = 25, zone = 'body'): void {
+    const yaw = this.root.rotation.y;
+    const len = Math.hypot(direction[0], direction[2]);
+    const dx = len > 1e-4 ? direction[0] / len : 0;
+    const dz = len > 1e-4 ? direction[2] / len : 1;
+    // Local frame: soldier faces -Z, right is +X. back > 0 means shot from front pushing backward.
+    const back = dx * Math.sin(yaw) + dz * Math.cos(yaw);
+    const right = dx * Math.cos(yaw) - dz * Math.sin(yaw);
+    const strength = Math.min(1.45, 0.45 + Math.max(0, damage) / 34);
+    if (zone === 'head') {
+      this.#flinchHeadPitch.velocity += back * 7.8 * strength;
+      this.#flinchHeadRoll.velocity += -right * 6.8 * strength + (Math.abs(right) < 0.2 ? 2.4 * strength : 0);
+      this.#flinchSpinePitch.velocity += back * 1.9 * strength;
+      this.#flinchSpineYaw.velocity += -right * 2.2 * strength;
+    } else if (zone === 'limb' || Math.abs(right) > 0.65) {
+      // Grazing or shoulder/limb hit twists the upper torso and shoulder.
+      const twistDir = Math.abs(right) > 0.15 ? -Math.sign(right) : 1;
+      this.#flinchSpineYaw.velocity += twistDir * (3.6 + Math.abs(right) * 2.4) * strength;
+      this.#flinchSpinePitch.velocity += back * 2.1 * strength;
+      this.#flinchHeadRoll.velocity += twistDir * 2.6 * strength;
+      this.#flinchHeadPitch.velocity += back * 1.6 * strength;
+    } else {
+      // Chest/torso hit snaps spine back with secondary inertial head whip.
+      this.#flinchSpinePitch.velocity += back * 4.2 * strength;
+      this.#flinchSpineYaw.velocity += -right * 3.0 * strength;
+      this.#flinchHeadPitch.velocity += back * 2.4 * strength;
+      this.#flinchHeadRoll.velocity += -right * 2.1 * strength;
+    }
+  }
+
+  /** Triggers the 3P blinded/staggered pose (arm raised shielding eyes, hunched sway) for `duration` seconds. */
+  flash(duration: number, strength = 1): void {
+    if (duration <= 0 || strength <= 0) return;
+    this.#blindTime = Math.max(this.#blindTime, duration);
+    this.#blindStrength = Math.max(this.#blindStrength, Math.min(1, strength));
+  }
+
+  /** Triggers a 3P weapon kickback + barrel-rise recoil impulse on gunfire. */
+  fire(weapon?: WeaponId): void {
+    const id = weapon ?? this.#gunId ?? 'm4a1';
+    const kick = id === 'm4a1' ? 1 : (KIT_RIGS[id]?.kick ?? 1);
+    this.#recoilZ.velocity += 0.95 * kick;
+    this.#recoilPitch.velocity += 2.35 * kick;
+    this.#recoilYaw.velocity += (Math.random() - 0.5) * 0.85 * kick;
+  }
+
+  /** World-space 3P muzzle position for the currently held weapon, or null if unarmed/hidden. */
+  muzzleWorld(out = new Vector3()): Vector3 | null {
+    if (!this.#gun || !this.#gunId || !this.#gunMount.visible) return null;
+    this.root.updateMatrixWorld(true);
+    const m = this.#gunId === 'm4a1' ? M4A1_MUZZLE : KIT_RIGS[this.#gunId].muzzle;
+    return out.set(m[0], m[1], m[2]).applyMatrix4(this.#gunMount.matrixWorld);
   }
 
   /** The weapon in hand: `gun` is a shared model (see GunModels), drawn on the gun mount outside the skinned body. */
@@ -777,6 +879,22 @@ export class Soldier {
       -b.hipR.rotation.z + this.#slopeRoll * 0.58 * standing,
     );
 
+    // Advance directional hit-flinch, 3P weapon kick, and flashbang blind timers.
+    this.#flinchSpinePitch.update(dt);
+    this.#flinchSpineYaw.update(dt);
+    this.#flinchHeadPitch.update(dt);
+    this.#flinchHeadRoll.update(dt);
+    this.#recoilZ.update(dt);
+    this.#recoilPitch.update(dt);
+    this.#recoilYaw.update(dt);
+    if (this.#blindTime > 0) {
+      this.#blindTime = Math.max(0, this.#blindTime - dt);
+      if (this.#blindTime === 0) this.#blindStrength = 0;
+    }
+    const blindTarget = this.#blindTime > 0 ? Math.min(1, 0.45 + 0.55 * this.#blindStrength) * Math.min(1, this.#blindTime / 0.35) : 0;
+    this.#blind = ease(this.#blind, blindTarget, blindTarget > this.#blind ? 0.08 : 0.22);
+    if (this.#blind < 0.001) this.#blind = 0;
+
     // The weapon's state: reloading, inspecting, lowered for a sprint, a draw or a holster.
     const hold = this.#gun && this.#gunId ? HOLDS[this.#gunId] : null;
     const action = w?.action ?? 'ready';
@@ -786,25 +904,34 @@ export class Soldier {
     if (row && action === 'draw') lower = Math.max(lower, 1 - smooth(t / row.handling.drawTime.value));
     if (row && action === 'holster') lower = Math.max(lower, smooth(t / row.handling.holsterTime.value));
     if (action === 'grenade') lower = Math.max(lower, 0.45);
+    if (this.#blind > 0.01) lower = Math.max(lower, 0.82 * this.#blind);
     this.#lower = ease(this.#lower, lower, 0.06);
     this.#reload = ease(this.#reload, action === 'reload' ? 1 : 0, 0.1);
     this.#inspect = ease(this.#inspect, action === 'inspect' ? 1 : 0, 0.2);
 
-    // Upper body: athletic forward combat lean, aim pitch, sprint lean, breathing, slope counter-balance, and subtle idle head scan.
-    const aim = this.#pitch * (1 - this.#sprint * 0.8);
+    // Upper body: athletic forward combat lean, aim pitch, sprint lean, breathing, slope counter-balance,
+    // directional hit-flinch, flashbang hunched stagger, and subtle idle head scan.
+    const clampAngle = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+    const flinchSpineX = clampAngle(this.#flinchSpinePitch.value, -0.38, 0.42);
+    const flinchSpineY = clampAngle(this.#flinchSpineYaw.value, -0.45, 0.45);
+    const flinchHeadX = clampAngle(this.#flinchHeadPitch.value, -0.55, 0.6);
+    const flinchHeadZ = clampAngle(this.#flinchHeadRoll.value, -0.45, 0.45);
+    const blindSway = Math.sin(this.#idleTime * 3.6) * this.#blind;
+    const recoilSpineX = clampAngle(this.#recoilPitch.value * 0.22, -0.06, 0.14);
+    const aim = this.#pitch * (1 - this.#sprint * 0.8) * (1 - this.#blind * 0.7);
     const twist = hold ? (hold.stock ? -0.44 : -0.1) * (1 - this.#lower * 0.6) * (1 - prone * 0.5) : 0;
     const combatLean = -0.075 * standing * (1 - this.#sprint);
     b.spine.rotation.set(
-      this.#sprint * -0.25 + combatLean + breath * 0.014 + aim * 0.45 - this.#slide * 0.2 + prone * 0.42 - this.#slopePitch * 0.34 * standing,
-      twist,
-      -s * 0.045 * (1 - prone) - this.#slopeRoll * 0.34 * standing,
+      this.#sprint * -0.25 + combatLean + breath * 0.014 + aim * 0.45 - this.#slide * 0.2 + prone * 0.42 - this.#slopePitch * 0.34 * standing + flinchSpineX + recoilSpineX - 0.24 * this.#blind,
+      twist + flinchSpineY + 0.22 * this.#blind,
+      -s * 0.045 * (1 - prone) - this.#slopeRoll * 0.34 * standing + blindSway * 0.14,
     );
     const cheek = hold?.stock ? this.#ads * (1 - this.#lower) : 0;
-    const headScan = idle * (1 - this.#ads);
+    const headScan = idle * (1 - this.#ads) * (1 - this.#blind);
     b.neck.rotation.set(
-      aim * 0.4 + prone * 1.0 - cheek * 0.22 + Math.sin(this.#idleTime * 1.15) * 0.02 * headScan,
-      -twist * 0.85 + Math.sin(this.#idleTime * 0.65) * 0.08 * headScan,
-      cheek * 0.2,
+      aim * 0.4 + prone * 1.0 - cheek * 0.22 + Math.sin(this.#idleTime * 1.15) * 0.02 * headScan + flinchHeadX - 0.2 * this.#blind,
+      -twist * 0.85 + Math.sin(this.#idleTime * 0.65) * 0.08 * headScan + 0.26 * this.#blind,
+      cheek * 0.2 + flinchHeadZ + 0.14 * this.#blind + blindSway * 0.08,
     );
 
     this.root.updateMatrixWorld(true);
@@ -1044,7 +1171,7 @@ export class Soldier {
     }
   }
 
-  /** No gun (a range dummy, or the model still loading): arms at the sides. */
+  /** No gun (a range dummy, or the model still loading): arms at the sides (or left arm raised shielding eyes if blinded). */
   #restArms(): void {
     const b = this.#bones;
     for (const [side, s] of [[-1, 'L'], [1, 'R']] as const) {
@@ -1053,6 +1180,11 @@ export class Soldier {
       b[`elbow${s}`].rotation.set(0.25, 0, 0);
       // Fingers down, palms in.
       b[`wrist${s}`].rotation.set(-Math.PI / 2, -side * (Math.PI / 2), 0, 'YXZ');
+    }
+    if (this.#blind > 0.05) {
+      const shieldPos = b.spine.localToWorld(new Vector3(-0.04, 0.58, -0.2));
+      const shieldQ = this.root.quaternion.clone().multiply(_q.setFromEuler(_e.set(0.55, 0.65, -0.45)));
+      this.#reach('L', shieldPos, shieldQ, _c.set(-0.7, -0.25, -0.45).applyQuaternion(this.root.quaternion));
     }
     this.handError[0] = this.handError[1] = 0;
   }
@@ -1065,8 +1197,11 @@ export class Soldier {
     const lower = this.#lower;
     const reload = this.#reload;
 
-    // The gun's turn: along the aim, canted for a reload or an inspect, swung down and across when lowered.
-    const gunQ = new Quaternion().setFromEuler(_e.set(aim, 0, 0)).premultiply(yaw);
+    // The gun's turn: along the aim (with 3P barrel-rise recoil impulse), canted for a reload or an inspect, swung down and across when lowered.
+    const recoilPitch = Math.max(-0.08, Math.min(0.28, this.#recoilPitch.value));
+    const recoilYaw = Math.max(-0.1, Math.min(0.1, this.#recoilYaw.value));
+    const recoilBack = Math.max(-0.02, Math.min(0.065, this.#recoilZ.value));
+    const gunQ = new Quaternion().setFromEuler(_e.set(aim + recoilPitch, recoilYaw, 0)).premultiply(yaw);
     if (reload > 0.001) gunQ.slerp(_q.setFromEuler(_e.set(aim + 0.28, 0.12, 0.5)).premultiply(yaw), reload);
     if (this.#inspect > 0.001) gunQ.slerp(_q.setFromEuler(_e.set(aim * 0.5 + 0.25, 0.55, 0.9)).premultiply(yaw), this.#inspect);
     const low = hold.stock ? _e.set(-0.9, 0.6, 0.45) : _e.set(-1.0, 0.25, 0);
@@ -1079,6 +1214,7 @@ export class Soldier {
       : _a.copy(PISTOL_HIP).lerp(PISTOL_ADS, ads).lerp(_b.set(0.03, 0.22, -0.3), lower);
     if (reload > 0.001) anchor.add(_b.set(-0.04, -0.05, 0.07).multiplyScalar(reload));
     if (action === 'melee') anchor.z -= 0.06 * bump(t / STATS.melee.duration.value);
+    if (recoilBack !== 0) anchor.z += recoilBack;
     spine.localToWorld(anchor);
     const grip = hold.stock ?? hold.right.pos;
     const gunPos = anchor.clone().sub(_b.set(grip[0], grip[1], grip[2]).applyQuaternion(gunQ));
@@ -1094,6 +1230,20 @@ export class Soldier {
     const rightPos = right.pos.clone().applyQuaternion(gunQ).add(gunPos);
     const rightQ = gunQ.clone().multiply(right.q);
     this.handError[1] = this.#reach('R', rightPos, rightQ, _c.set(0.75, -0.55, 0.35).applyQuaternion(yaw));
+
+    // When blinded by a flashbang, raise the left arm across the eyes/visor to shield against the glare.
+    if (this.#blind > 0.05) {
+      const target = this.#supportTarget(hold, p, action, t);
+      const shieldPos = spine.localToWorld(new Vector3(-0.04, 0.58, -0.2));
+      const shieldQ = yaw.clone().multiply(_q.setFromEuler(_e.set(0.55, 0.65, -0.45)));
+      const blend = smooth(this.#blind);
+      const leftPos = target.pos.lerp(shieldPos, blend);
+      const leftQ = target.q.slerp(shieldQ, blend);
+      const pole = _c.set(-0.45, -0.85, 0.15).lerp(new Vector3(-0.7, -0.25, -0.45), blend).applyQuaternion(yaw);
+      this.handError[0] = this.#reach('L', leftPos, leftQ, pole);
+      this.#left.set = false;
+      return;
+    }
 
     // The left hand: on the support, or about a reload or a throw; eased in gun space so it never snaps.
     const target = this.#supportTarget(hold, p, action, t);

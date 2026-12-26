@@ -209,11 +209,11 @@ function buildRig(sign: 1 | -1, bones: Bone[], shoulderAt: Vector3): ArmRig {
   restFinger.push(tq);
   bones.push(t1, t2, t3);
   const twist: Bone[] = [];
-  // Subtle forearm/wrist cuff solidity so sleeves read as grounded tactical arms rather than skinny tubes.
+  // Substantial forearm & wrist cuff volume so combat-shirt sleeves read solid and tactical instead of skinny tubes.
   const twistBulk: readonly [number, number][] = [
-    [1.14, 1.12],
-    [1.16, 1.13],
-    [1.08, 1.06],
+    [1.24, 1.2],
+    [1.26, 1.22],
+    [1.15, 1.12],
   ];
   for (let i = 0; i < TWIST_BONES; i++) {
     const b = new Bone();
@@ -379,6 +379,77 @@ function buildWristWatch(): { readonly root: Group; dispose(): void } {
 }
 
 /**
+ * Distinct rolled/Velcro combat-shirt cuff + tactical glove wrist-transition collar mounted
+ * on each forearm's distal twist bone so the left and right forearms read solid and layered.
+ */
+function buildForearmCuff(side: 'L' | 'R'): { readonly root: Group; dispose(): void } {
+  const root = new Group();
+  root.name = `forearmCuff${side}`;
+
+  const cuffClothMat = new MeshStandardMaterial({ color: 0x454a36, roughness: 0.94, metalness: 0.02 });
+  const cuffFoldMat = new MeshStandardMaterial({ color: 0x343829, roughness: 0.96, metalness: 0.02 });
+  const velcroMat = new MeshStandardMaterial({ color: 0x242622, roughness: 0.9, metalness: 0.05 });
+  const gloveCollarMat = new MeshStandardMaterial({ color: 0x1c1f24, roughness: 0.78, metalness: 0.08 });
+
+  const geos: BufferGeometry[] = [];
+  const track = <T extends BufferGeometry>(g: T): T => {
+    geos.push(g);
+    return g;
+  };
+
+  // Rolled combat-shirt cuff band seated behind the watch/wrist (+Z is toward elbow).
+  const rolledBand = new Mesh(track(new CylinderGeometry(0.0325, 0.0348, 0.036, 20, 1, false)), cuffClothMat);
+  rolledBand.rotation.x = Math.PI / 2;
+  rolledBand.position.set(0, 0, 0.072);
+  rolledBand.scale.set(1.04, 1, 0.95);
+  root.add(rolledBand);
+
+  // Darker rolled lip edge at the distal face of the sleeve cuff.
+  const cuffLip = new Mesh(track(new TorusGeometry(0.0322, 0.0042, 8, 20)), cuffFoldMat);
+  cuffLip.position.set(0, 0, 0.054);
+  cuffLip.scale.set(1.04, 0.95, 1);
+  root.add(cuffLip);
+
+  // Matte Velcro cinch strap wrapping the sleeve cuff + raised keeper tab on the outer side.
+  const velcroStrap = new Mesh(track(new CylinderGeometry(0.0338, 0.0342, 0.013, 20, 1, true)), velcroMat);
+  velcroStrap.rotation.x = Math.PI / 2;
+  velcroStrap.position.set(0, 0, 0.064);
+  velcroStrap.scale.set(1.04, 1, 0.96);
+  root.add(velcroStrap);
+
+  const tabSign = side === 'L' ? -1 : 1;
+  const velcroTab = new Mesh(track(new BoxGeometry(0.0055, 0.014, 0.015)), velcroMat);
+  velcroTab.position.set(tabSign * 0.0335, 0.004, 0.064);
+  velcroTab.rotation.z = tabSign * -0.18;
+  root.add(velcroTab);
+
+  // Tactical glove wrist-transition neoprene collar + rubber closure tab at the wrist/glove seam.
+  const gloveCollar = new Mesh(track(new CylinderGeometry(0.0285, 0.0305, 0.022, 20, 1, false)), gloveCollarMat);
+  gloveCollar.rotation.x = Math.PI / 2;
+  gloveCollar.position.set(0, 0, 0.007);
+  gloveCollar.scale.set(1.04, 1, 0.94);
+  root.add(gloveCollar);
+
+  const gloveStrap = new Mesh(track(new BoxGeometry(0.018, 0.0055, 0.012)), velcroMat);
+  gloveStrap.position.set(0, 0.0275, 0.008);
+  root.add(gloveStrap);
+
+  root.traverse((o) => {
+    o.frustumCulled = false;
+  });
+
+  const mats = [cuffClothMat, cuffFoldMat, velcroMat, gloveCollarMat];
+  return {
+    root,
+    dispose() {
+      root.removeFromParent();
+      for (const g of geos) g.dispose();
+      for (const m of mats) m.dispose();
+    },
+  };
+}
+
+/**
  * The loaded right arm's skinned meshes, each merged with its mirror image for
  * the left arm, their joints renumbered onto this module's bone order.
  */
@@ -467,9 +538,13 @@ export function buildArms(options: ArmsOptions = {}): ArmsModel {
   const right = buildRig(1, bones, rs);
   const left = buildRig(-1, bones, ls);
 
-  // Tactical wrist-watch + nylon strap on the left forearm wrist bone so the left arm reads with crisp tactical contrast.
+  // Tactical wrist-watch + nylon strap on the left forearm wrist bone, plus rolled/Velcro combat-shirt cuffs
+  // and glove wrist-transition collars on both forearms so sleeves read solid and tactical.
   const watch = buildWristWatch();
-  left.twist[TWIST_BONES - 1]!.add(watch.root);
+  const cuffL = buildForearmCuff('L');
+  const cuffR = buildForearmCuff('R');
+  left.twist[TWIST_BONES - 1]!.add(watch.root, cuffL.root);
+  right.twist[TWIST_BONES - 1]!.add(cuffR.root);
 
   // The skeleton in its rest pose, in arms space; the model is bound to it once it loads.
   const rigRoot = new Group();
@@ -628,6 +703,8 @@ export function buildArms(options: ArmsOptions = {}): ArmsModel {
     dispose(): void {
       disposed = true;
       watch.dispose();
+      cuffL.dispose();
+      cuffR.dispose();
       disposeParts(meshes.map((m) => ({ geometry: m.geometry, material: m.material as Material })));
       skeleton.dispose();
     },

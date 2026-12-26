@@ -1,7 +1,7 @@
 import { usercmd, type PlayerOutput, type Solid } from '@duty-shooter/fps-core';
 import { box, createHeadlessMatch, playerClip } from '@duty-shooter/fps-core/harness';
 import { describe, expect, it } from 'vitest';
-import { FirstPersonCamera, MOVE_FOV, handlingImpulse, mantleView, nearMissFlinch, shotPose } from '../src/camera';
+import { FirstPersonCamera, MOVE_FOV, SPRINT_STRIDE_ROLL, handlingImpulse, mantleView, nearMissFlinch, shotPose } from '../src/camera';
 import { DEFAULT_SETTINGS } from '../src/settings';
 
 const DEG = Math.PI / 180;
@@ -87,6 +87,38 @@ describe('weapon handling micro-camera-impulses (zero kill-dip)', () => {
     camZero.handling('pumpRack');
     camZero.update(frame, noMotion);
     expect(camZero.camera.rotation.z).toBeCloseTo(0, 9);
+  });
+
+  it('adds subtle velocity-coupled camera roll during tactical sprint and slide, zeroed when cameraMotion is 0', () => {
+    const runSprint = (speed: number, cameraMotion: number, ads = 0) => {
+      const cam = new FirstPersonCamera();
+      let maxRoll = 0;
+      const dt = 1 / 120;
+      for (let i = 0; i < 120; i++) {
+        const prev = { ...player('sprint', ads), position: [0, 0, -(i - 1) * speed * dt], velocity: [0, 0, -speed] } as PlayerOutput;
+        const cur = { ...player('sprint', ads), position: [0, 0, -i * speed * dt], velocity: [0, 0, -speed] } as PlayerOutput;
+        cam.update({ prev, cur, alpha: 0, look: { yaw: 0, pitch: 0 }, cmd: { yaw: 0, pitch: 0 }, dt }, { ...DEFAULT_SETTINGS, cameraMotion });
+        maxRoll = Math.max(maxRoll, Math.abs(cam.camera.rotation.z));
+      }
+      return maxRoll;
+    };
+    const fullSprint = runSprint(7.2, 1);
+    const slowSprint = runSprint(2.0, 1);
+    expect(fullSprint).toBeGreaterThan(0.25 * DEG);
+    expect(fullSprint).toBeLessThanOrEqual((SPRINT_STRIDE_ROLL + 0.1) * DEG);
+    expect(fullSprint).toBeGreaterThan(slowSprint * 2);
+    expect(runSprint(7.2, 0)).toBe(0);
+    expect(runSprint(7.2, 1, 1)).toBeCloseTo(0, 6);
+
+    // Slide roll scales with slide velocity and zeros at cameraMotion: 0.
+    const slideRoll = (speed: number, cameraMotion: number) => {
+      const cam = new FirstPersonCamera();
+      const p = { ...player('slide'), velocity: [0, 0, -speed] } as PlayerOutput;
+      for (let i = 0; i < 60; i++) cam.update({ prev: p, cur: p, alpha: 0, look: { yaw: 0, pitch: 0 }, cmd: { yaw: 0, pitch: 0 }, dt: 1 / 60 }, { ...DEFAULT_SETTINGS, cameraMotion });
+      return Math.abs(cam.camera.rotation.z);
+    };
+    expect(slideRoll(9, 1)).toBeGreaterThan(slideRoll(2, 1));
+    expect(slideRoll(9, 0)).toBe(0);
   });
 });
 

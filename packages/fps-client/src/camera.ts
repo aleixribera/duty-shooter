@@ -45,6 +45,10 @@ const DOWNED_ROLL = 12;
 /** A strafe leans the view into it by this much (degrees) at `FULL_STRAFE` m/s and past it. */
 const STRAFE_ROLL = 1;
 const FULL_STRAFE = 5;
+/** Subtle velocity-coupled cadence camera roll during tactical sprint (degrees, zeroed while aimed or when cameraMotion is 0). */
+export const SPRINT_STRIDE_ROLL = 0.65;
+const FULL_SPRINT_SPEED = 7.2;
+const FULL_SLIDE_SPEED = 9.5;
 /** The walk's bob (m, top to bottom, at a sprint's pace): the eyes lowest as each foot lands. Up and down only, so the aim stays put. */
 const BOB = 0.016;
 /** What the landing spring is worth in metres, its kick per m/s of fall, and the most a fall kicks it. */
@@ -207,7 +211,14 @@ export class FirstPersonCamera {
     }
     const mantle = cur.mantle && this.#mantleTime !== null ? mantleView(cur.mantle, this.#mantleTime) : null;
 
-    const rollTarget = cur.downed ? DOWNED_ROLL * DEG : cur.movement === 'slide' ? STATS.slide.cameraRoll.value * DEG : 0;
+    const horizSpeed = Math.hypot(cur.velocity[0], cur.velocity[2]);
+    const slideSpeedRatio = Math.min(1, horizSpeed / FULL_SLIDE_SPEED);
+    const sprintSpeedRatio = cur.movement === 'sprint' ? Math.min(1, horizSpeed / FULL_SPRINT_SPEED) : 0;
+    const rollTarget = cur.downed
+      ? DOWNED_ROLL * DEG
+      : cur.movement === 'slide'
+        ? STATS.slide.cameraRoll.value * (0.72 + 0.36 * slideSpeedRatio) * DEG
+        : 0;
     this.#roll += (rollTarget - this.#roll) * (1 - Math.exp(-dt / 0.08));
 
     // A scope's sway moves the round off the aim: the view drifts with it, so the reticle shows where it goes.
@@ -221,8 +232,9 @@ export class FirstPersonCamera {
     const bob = (this.#stride.lift - 0.5) * BOB * this.#stride.amount * steady;
     const dip = this.#dip.value * DIP * (1 - 0.6 * eased);
     const lean = -this.#strafe.value * STRAFE_ROLL * DEG * steady;
+    const sprintRoll = this.#stride.side * SPRINT_STRIDE_ROLL * DEG * sprintSpeedRatio * this.#stride.amount * steady;
     cam.position.set(feet[0], this.#smoothY + (dip + bob) * motion, feet[2]);
-    cam.rotation.set(pitch + this.#shakePitch.value, yaw + this.#shakeYaw.value, (this.#roll + lean + (mantle?.roll ?? 0)) * motion + this.#shakeRoll.value);
+    cam.rotation.set(pitch + this.#shakePitch.value, yaw + this.#shakeYaw.value, (this.#roll + lean + sprintRoll + (mantle?.roll ?? 0)) * motion + this.#shakeRoll.value);
 
     const hip = verticalFov(settings.fov);
     const aimed = verticalFov(adsFovDeg(settings, heldRow(cur).handling.zoom.value));

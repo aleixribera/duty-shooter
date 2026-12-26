@@ -508,8 +508,8 @@ const EYE_RELIEF = 0.22;
 /** The gun's light levels in open sun: sky fill, key, rim and reflections. */
 const FILL = 0.8;
 const KEY = 2.2;
-const RIM = 0.8;
-const ENVIRONMENT = 0.8;
+const RIM = 1.12;
+const ENVIRONMENT = 1.04;
 /** Out of the sun: the key's share of its strength in sun, and how much the fill rises. */
 const SHADE_KEY = 0.48;
 const SHADE_FILL = 0.75;
@@ -557,9 +557,9 @@ export function viewmodelLightLevels(sun: number, ambient: number): { readonly k
   const shade = 1 - sun;
   return {
     key: KEY * (SHADE_KEY + (1 - SHADE_KEY) * sun) * amb,
-    rim: RIM * amb,
+    rim: RIM * (1 + 0.18 * shade) * amb,
     fill: FILL * (1 + SHADE_FILL * shade) * fillAmb,
-    env: ENVIRONMENT * amb,
+    env: ENVIRONMENT * (1 + 0.12 * shade) * amb,
   };
 }
 

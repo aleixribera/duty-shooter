@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { STATS, WEAPON_IDS, isShellReload, type PlayerOutput, type WeaponId } from '@duty-shooter/fps-core';
 import { Box3, Matrix4, Mesh, Quaternion, Vector3 } from 'three/webgpu';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { HOLDS, SLOT_FINISH, Soldier, soldierModel, type Look } from '../src/soldier';
+import { BOOT_BOUNDS, HOLDS, SLOT_FINISH, Soldier, soldierModel, type Look } from '../src/soldier';
 import { buildM4A1 } from '../src/viewmodel/m4a1';
 import { loadTestSoldier } from './helpers/soldier';
 
@@ -470,5 +470,116 @@ describe('a soldier who is hit', () => {
     // 100 ms after the last round, nothing is left.
     for (let i = 0; i < 6; i++) soldier.update(output('m4a1', {}, 1 + i / 60), 1 / 60);
     expect(glow(soldier)).toBe(0);
+    soldier.dispose();
+  });
+
+  it('flinches directionally on chest, head and grazing hits, then springs back to rest', () => {
+    const baseline = new Soldier(soldierModel()!, LOOKS[0]!);
+    const chest = new Soldier(soldierModel()!, LOOKS[0]!);
+    const head = new Soldier(soldierModel()!, LOOKS[0]!);
+    const graze = new Soldier(soldierModel()!, LOOKS[0]!);
+    const p = { ...output('m4a1', {}, 0), yaw: 0 };
+    for (const s of [baseline, chest, head, graze]) {
+      s.hold('m4a1', new Mesh());
+      for (let i = 0; i < 60; i++) s.update(p, 1 / 60);
+    }
+    // Facing -Z: incoming bullet travelling +Z hits from the front; +X grazes from the left.
+    chest.flinch([0, 0, 1], 32, 'body');
+    head.flinch([0, 0, 1], 45, 'head');
+    graze.flinch([1, 0, 0.2], 24, 'limb');
+    let peakSpineChest = 0;
+    let peakHeadWhip = 0;
+    let peakSpineTwist = 0;
+    for (let i = 0; i < 20; i++) {
+      for (const s of [baseline, chest, head, graze]) s.update(p, 1 / 60);
+      const baseSpine = baseline.root.getObjectByName('spine')!.rotation;
+      const baseNeck = baseline.root.getObjectByName('neck')!.rotation;
+      peakSpineChest = Math.max(peakSpineChest, chest.root.getObjectByName('spine')!.rotation.x - baseSpine.x);
+      peakHeadWhip = Math.max(peakHeadWhip, head.root.getObjectByName('neck')!.rotation.x - baseNeck.x);
+      peakSpineTwist = Math.max(peakSpineTwist, Math.abs(graze.root.getObjectByName('spine')!.rotation.y - baseSpine.y));
+    }
+    expect(peakSpineChest).toBeGreaterThan(0.08);
+    expect(peakHeadWhip).toBeGreaterThan(peakSpineChest);
+    expect(peakSpineTwist).toBeGreaterThan(0.08);
+    // Decays smoothly back to rest within a second.
+    for (let i = 0; i < 90; i++) {
+      for (const s of [baseline, chest, head, graze]) s.update(p, 1 / 60);
+    }
+    expect(Math.abs(chest.root.getObjectByName('spine')!.rotation.x - baseline.root.getObjectByName('spine')!.rotation.x)).toBeLessThan(0.01);
+    expect(Math.abs(head.root.getObjectByName('neck')!.rotation.x - baseline.root.getObjectByName('neck')!.rotation.x)).toBeLessThan(0.01);
+    for (const s of [baseline, chest, head, graze]) s.dispose();
+  });
+
+  it('raises the left arm to shield the eyes and hunches when blinded by a flashbang, then recovers', () => {
+    const soldier = new Soldier(soldierModel()!, LOOKS[0]!);
+    soldier.hold('m4a1', new Mesh());
+    const p = { ...output('m4a1', {}, 0), yaw: 0 };
+    for (let i = 0; i < 60; i++) soldier.update(p, 1 / 60);
+    soldier.root.updateMatrixWorld(true);
+    const restWristY = soldier.root.getObjectByName('wristL')!.getWorldPosition(new Vector3()).y;
+    const neckY = soldier.root.getObjectByName('neck')!.getWorldPosition(new Vector3()).y;
+
+    soldier.flash(1.2, 1);
+    for (let i = 0; i < 30; i++) soldier.update(p, 1 / 60);
+    soldier.root.updateMatrixWorld(true);
+    const blindedWristY = soldier.root.getObjectByName('wristL')!.getWorldPosition(new Vector3()).y;
+    expect(blindedWristY).toBeGreaterThan(restWristY + 0.14);
+    expect(blindedWristY).toBeGreaterThan(neckY - 0.12);
+
+    // Recovers cleanly once the flash duration elapses.
+    for (let i = 0; i < 150; i++) soldier.update(p, 1 / 60);
+    soldier.root.updateMatrixWorld(true);
+    const recoveredWristY = soldier.root.getObjectByName('wristL')!.getWorldPosition(new Vector3()).y;
+    expect(Math.abs(recoveredWristY - restWristY)).toBeLessThan(0.03);
+    soldier.dispose();
+  });
+
+  it('kicks the 3P weapon backward and rises the barrel on fire(), exposing a valid world muzzle', () => {
+    const soldier = new Soldier(soldierModel()!, LOOKS[0]!);
+    soldier.hold('m4a1', new Mesh());
+    const p = { ...output('m4a1', {}, 0), yaw: 0 };
+    for (let i = 0; i < 60; i++) soldier.update(p, 1 / 60);
+    const restBarrelY = new Vector3(0, 0, -1).applyQuaternion(soldier.gunMount.getWorldQuaternion(new Quaternion())).y;
+    const restMountZ = soldier.gunMount.position.z;
+    const muzzleBefore = soldier.muzzleWorld();
+    expect(muzzleBefore).not.toBeNull();
+    expect(muzzleBefore!.z).toBeLessThan(-0.4);
+
+    soldier.fire('m4a1');
+    let maxRise = 0;
+    let maxKickBack = 0;
+    for (let i = 0; i < 12; i++) {
+      soldier.update(p, 1 / 60);
+      const barrelY = new Vector3(0, 0, -1).applyQuaternion(soldier.gunMount.getWorldQuaternion(new Quaternion())).y;
+      maxRise = Math.max(maxRise, barrelY - restBarrelY);
+      maxKickBack = Math.max(maxKickBack, soldier.gunMount.position.z - restMountZ);
+    }
+    expect(maxRise).toBeGreaterThan(0.02);
+    expect(maxKickBack).toBeGreaterThan(0.005);
+    soldier.dispose();
+  });
+
+  it('keeps combat boot soles flush on the ground with accurate HEEL/TOE bounds and sealed ankle gaiters', () => {
+    const soldier = new Soldier(soldierModel()!, LOOKS[0]!);
+    soldier.root.updateMatrixWorld(true);
+    expect(soldier.parts.has('gaiterL')).toBe(true);
+    expect(soldier.parts.has('gaiterR')).toBe(true);
+    // Find the sole mesh under ankleL and verify its local bounds enclose HEEL/TOE and sit flush at soleBottomY.
+    const ankleL = soldier.root.getObjectByName('ankleL')!;
+    const sole = ankleL.children.find((c) => (c as Mesh).isMesh && ((c as Mesh).material as { name?: string })?.name === 'sole') as Mesh;
+    expect(sole).toBeDefined();
+    sole.updateMatrix();
+    sole.geometry.computeBoundingBox();
+    const box = sole.geometry.boundingBox!.clone().applyMatrix4(sole.matrix);
+    expect(box.min.y).toBeCloseTo(BOOT_BOUNDS.soleBottomY, 2);
+    expect(BOOT_BOUNDS.heel[2]).toBeLessThanOrEqual(box.max.z);
+    expect(BOOT_BOUNDS.heel[2]).toBeGreaterThanOrEqual(box.min.z);
+    expect(BOOT_BOUNDS.toe[2]).toBeGreaterThanOrEqual(box.min.z);
+    expect(BOOT_BOUNDS.toe[2]).toBeLessThanOrEqual(box.max.z);
+    // Zero extra draw calls: only one visible skinned body mesh.
+    let visibleMeshes = 0;
+    soldier.root.traverseVisible((o) => { if ((o as Mesh).isMesh) visibleMeshes++; });
+    expect(visibleMeshes).toBe(1);
+    soldier.dispose();
   });
 });
