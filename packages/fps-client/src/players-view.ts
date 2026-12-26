@@ -4,17 +4,22 @@ import {
   BoxGeometry,
   BufferGeometry,
   Color,
+  DynamicDrawUsage,
   Group,
+  InstancedBufferAttribute,
   InstancedMesh,
   Matrix4,
   Mesh,
+  MeshBasicNodeMaterial,
   MeshStandardNodeMaterial,
+  PlaneGeometry,
   Quaternion,
   Vector3,
   type Camera,
   type Object3D,
   type Scene,
 } from 'three/webgpu';
+import { attribute, clamp, float, length, pow, uv } from 'three/tsl';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { hasDistanceDetail } from './detail';
@@ -252,8 +257,130 @@ function standIn(model: Object3D, look: Look, stance: FarStance): BufferGeometry
 const _matrix = new Matrix4();
 const _place = new Vector3();
 const _turn = new Quaternion();
+const _scale = new Vector3();
 const _one = new Vector3(1, 1, 1);
 const UP = new Vector3(0, 1, 0);
+
+/** Ground contact shadow tuning: soft dark radial blob under standing/crouching/prone soldiers, fading cleanly when jumping. */
+export const CONTACT_SHADOW = {
+  lift: 0.025,
+  maxHeight: 2.2,
+  baseOpacity: 0.56,
+  radius: { stand: 0.62, crouch: 0.7, prone: 0.9 },
+  airSpread: 0.25,
+} as const;
+
+/** Radius (m) and peak opacity (0..1) of a soldier's contact shadow at `heightAboveGround` (m) in `stance`. */
+export function contactShadowSpec(heightAboveGround: number, stance: PlayerOutput['stance'], downed = false): { radius: number; opacity: number } {
+  const h = Math.max(0, heightAboveGround);
+  const fade = Math.max(0, 1 - h / CONTACT_SHADOW.maxHeight);
+  const base = downed || stance === 'prone' ? CONTACT_SHADOW.radius.prone : stance === 'crouch' ? CONTACT_SHADOW.radius.crouch : CONTACT_SHADOW.radius.stand;
+  return { radius: base * (1 + h * CONTACT_SHADOW.airSpread), opacity: fade * fade * CONTACT_SHADOW.baseOpacity };
+}
+
+/**
+ * One instanced mesh for every soldier's soft radial ground contact shadow (~0.05 ms total):
+ * grounds boots on snow, concrete and grass without per-soldier draw calls.
+ */
+class ContactShadows {
+  mesh: InstancedMesh;
+  readonly #material: MeshBasicNodeMaterial;
+  #alpha: InstancedBufferAttribute;
+  #used = 0;
+
+  constructor(capacity = 64) {
+    this.#material = new MeshBasicNodeMaterial({
+      color: 0x050608,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -2,
+    });
+    const radial = clamp(float(1).sub(length(uv().mul(2).sub(1))), float(0), float(1));
+    this.#material.opacityNode = pow(radial, float(1.85)).mul(attribute('contactAlpha', 'float'));
+    const built = this.#makeMesh(capacity);
+    this.mesh = built.mesh;
+    this.#alpha = built.alpha;
+  }
+
+  #makeMesh(capacity: number): { mesh: InstancedMesh; alpha: InstancedBufferAttribute } {
+    const geometry = new PlaneGeometry(2, 2);
+    geometry.rotateX(-Math.PI / 2);
+    const alpha = new InstancedBufferAttribute(new Float32Array(capacity), 1);
+    alpha.setUsage(DynamicDrawUsage);
+    geometry.setAttribute('contactAlpha', alpha);
+    const mesh = new InstancedMesh(geometry, this.#material, capacity);
+    mesh.name = 'soldier-contact-shadows';
+    mesh.frustumCulled = false;
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    mesh.renderOrder = 1;
+    mesh.count = 0;
+    mesh.visible = false;
+    return { mesh, alpha };
+  }
+
+  begin(): void {
+    this.#used = 0;
+  }
+
+  add(x: number, y: number, z: number, radius: number, opacity: number): void {
+    if (opacity <= 0.005) return;
+    if (this.#used >= this.mesh.instanceMatrix.count) {
+      const parent = this.mesh.parent;
+      const old = this.mesh;
+      const oldAlpha = this.#alpha;
+      const built = this.#makeMesh(Math.max(64, this.#used * 2));
+      built.mesh.instanceMatrix.array.set(old.instanceMatrix.array.subarray(0, this.#used * 16));
+      (built.alpha.array as Float32Array).set((oldAlpha.array as Float32Array).subarray(0, this.#used));
+      old.removeFromParent();
+      old.geometry.dispose();
+      old.dispose();
+      this.mesh = built.mesh;
+      this.#alpha = built.alpha;
+      parent?.add(this.mesh);
+    }
+    _place.set(x, y, z);
+    _scale.set(radius, 1, radius);
+    this.mesh.setMatrixAt(this.#used, _matrix.compose(_place, _turn.identity(), _scale));
+    this.#alpha.setX(this.#used, opacity);
+    this.#used++;
+  }
+
+  /** Draws one tiny instance for warm-up shader compilation. */
+  sample(position: Vector3): () => void {
+    const prev = this.mesh.count;
+    const prevVis = this.mesh.visible;
+    _scale.setScalar(0.001);
+    this.mesh.setMatrixAt(0, _matrix.compose(position, _turn.identity(), _scale));
+    this.#alpha.setX(0, 0.01);
+    this.mesh.count = 1;
+    this.mesh.visible = true;
+    this.mesh.instanceMatrix.needsUpdate = true;
+    this.#alpha.needsUpdate = true;
+    return () => {
+      this.mesh.count = prev;
+      this.mesh.visible = prevVis;
+    };
+  }
+
+  end(): void {
+    this.mesh.count = this.#used;
+    this.mesh.visible = this.#used > 0;
+    if (this.#used > 0) {
+      this.mesh.instanceMatrix.needsUpdate = true;
+      this.#alpha.needsUpdate = true;
+    }
+  }
+
+  dispose(): void {
+    this.mesh.removeFromParent();
+    this.mesh.geometry.dispose();
+    this.mesh.dispose();
+    this.#material.dispose();
+  }
+}
 
 /**
  * The far soldiers: every one in a look and stance drawn by one instanced mesh of its
@@ -463,12 +590,13 @@ export class PlayersView {
   readonly #levels = new Map<PlayerId, Level>();
   readonly #unposed = new Map<PlayerId, number>();
   readonly #far = new FarSoldiers();
+  readonly #shadows = new ContactShadows();
   #frame = 0;
 
   constructor(scene: Scene, world: World, weapon: (() => Object3D) | null) {
     this.#world = world;
     this.#guns = weapon ? new GunModels(weapon) : null;
-    scene.add(this.#root, this.#far.root);
+    scene.add(this.#root, this.#far.root, this.#shadows.mesh);
   }
 
   /** Fetches the soldier and every third-person gun, settling once all are in. */
@@ -504,9 +632,11 @@ export class PlayersView {
       this.#root.add(soldier.root);
     });
     const farSample = model ? this.#far.sample(model, ahead) : null;
+    const shadowSample = this.#shadows.sample(ahead);
     return () => {
       for (const soldier of this.#samples) soldier.root.removeFromParent();
       farSample?.();
+      shadowSample();
     };
   }
 
@@ -539,6 +669,7 @@ export class PlayersView {
     const distance = (x: number, y: number, z: number) => (viewer ? Math.hypot(x - viewer[0], y - viewer[1], z - viewer[2]) / Math.max(1, zoom) : 0);
     const byDistance = viewer !== null && hasDistanceDetail();
     this.#far.begin();
+    this.#shadows.begin();
     for (const p of players) {
       seen.add(p.id);
       let soldier = this.#soldiers.get(p.id);
@@ -600,9 +731,24 @@ export class PlayersView {
         this.#unposed.set(p.id, unposed);
       }
       soldier.castShadows(level === NEAR);
-      if (level === FAR) this.#far.add(model, look, p);
+      if (level === FAR) {
+        this.#far.add(model, look, p);
+      } else if (soldier.root.visible) {
+        let groundY = p.position[1];
+        if (p.movement === 'airborne' || Math.abs(p.velocity[1]) > 0.1) {
+          const hit = raycastWorld(
+            this.#world,
+            [p.position[0], p.position[1] + 0.35, p.position[2]],
+            [p.position[0], p.position[1] - CONTACT_SHADOW.maxHeight - 0.5, p.position[2]],
+          );
+          groundY = hit ? hit.point[1] : p.position[1] - CONTACT_SHADOW.maxHeight - 0.5;
+        }
+        const spec = contactShadowSpec(p.position[1] - groundY, p.stance, Boolean(p.downed));
+        this.#shadows.add(p.position[0], groundY + CONTACT_SHADOW.lift, p.position[2], spec.radius, spec.opacity);
+      }
     }
     this.#far.end();
+    this.#shadows.end();
     this.#frame++;
     for (const [id, soldier] of this.#soldiers) {
       if (seen.has(id)) continue;
@@ -646,6 +792,7 @@ export class PlayersView {
     for (const s of this.#samples) s.dispose();
     this.#guns?.dispose();
     this.#far.dispose();
+    this.#shadows.dispose();
     this.#root.removeFromParent();
   }
 }

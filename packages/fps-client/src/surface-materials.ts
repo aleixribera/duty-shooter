@@ -329,10 +329,15 @@ function skyNode(d: N3): N3 {
 /** How fast the haze thins with height (per metre): it lies on the ground, so a peak stands clear of it and a camera high up looks down through little. */
 const HAZE_FALLOFF = 0.011;
 
+/** Aerial-perspective vista separation: distance band (m) over which far terrain picks up a cool sky-blue shift. */
+export const AERIAL_VISTA = { near: 120, far: 480, blueShift: 0.42, extraHaze: 0.22, maxHaze: 0.88 } as const;
+
 /**
  * Distance haze: far things fade toward the horizon colour, by how much air
  * lies along the look. The air is thickest at the ground (y = 0) and thins
  * upward, so the sum along a look that climbs is less than along a level one.
+ * On large vistas (Zero Island), distant ridges pick up a subtle cool sky-blue
+ * shift so mountains and landmarks separate atmospherically from foreground cover.
  */
 export function haze(lit: N3): N3 {
   const ray = positionWorld.sub(cameraPosition);
@@ -345,7 +350,10 @@ export function haze(lit: N3): N3 {
   const k = float(1).sub(exp(air.negate()));
   // Dust in the air: thicker, and lit up, looking toward the sun.
   const toSun = pow(max(dot(normalize(ray) as unknown as N3, sunDir), float(0)), float(4));
-  return mix(lit, horizonColor.add(sunColor.mul(toSun.mul(0.3))), k.mul(toSun.mul(0.4).add(0.45))) as N3;
+  const farVista = smoothstep(float(AERIAL_VISTA.near), float(AERIAL_VISTA.far), dist);
+  const aerialTarget = mix(horizonColor, mix(horizonColor, skyZenith.mul(1.15), float(AERIAL_VISTA.blueShift)), farVista);
+  const weight = min(k.mul(toSun.mul(0.38).add(0.46).add(farVista.mul(AERIAL_VISTA.extraHaze))), float(AERIAL_VISTA.maxHaze));
+  return mix(lit, aerialTarget.add(sunColor.mul(toSun.mul(0.3))), weight) as N3;
 }
 
 /**
@@ -461,7 +469,7 @@ const SHINE: Readonly<Record<Family, { ks: number; power: number }>> = {
   siding: { ks: 0.06, power: 24 },
   shingles: { ks: 0.02, power: 8 },
   brick: { ks: 0.02, power: 8 },
-  asphalt: { ks: 0.02, power: 8 },
+  asphalt: { ks: 0.06, power: 22 },
   grass: { ks: 0.01, power: 4 },
   sand: { ks: 0.02, power: 6 },
   concrete: { ks: 0.03, power: 10 },
@@ -545,7 +553,9 @@ function albedo(finish: Finish, st: N2, wear: (mask: N) => void): N3 {
     }
     case 'sand': {
       const ripple = sin(x.mul(1.7).add(noiseAt(st, 0.12).mul(9))).mul(0.025).add(1);
-      return parched(base.mul(grain(0.05, 0.07)).mul(ripple).mul(grain(6, 0.04)).mul(macro(st, 0.06)) as N3, st);
+      const drift = smoothstep(float(0.32), float(0.74), noiseAt(st, 0.065, 'g'));
+      const windblown = mix(base.mul(1.08), accent.mul(0.88), drift);
+      return parched(windblown.mul(grain(0.05, 0.09)).mul(ripple).mul(grain(6, 0.04)).mul(macro(st, 0.13)) as N3, st);
     }
     case 'concrete': {
       // Slabs 1.5 m square with tooled joints.
@@ -617,9 +627,15 @@ function albedo(finish: Finish, st: N2, wear: (mask: N) => void): N3 {
       return weathered(mix(plaster, masonry, exposed).mul(float(1).sub(crack.mul(0.45))).mul(float(1).sub(lip.mul(0.4))) as N3, p, st);
     }
     case 'dirt':
-      return parched(mix(base, accent, noiseAt(st, 0.5).mul(0.6)).mul(grain(6, 0.1)).mul(macro(st, 0.08)) as N3, st);
-    case 'gravel':
-      return base.mul(grain(1.2, 0.06)).mul(macro(st, 0.07)) as N3;
+      return parched(mix(base, accent, noiseAt(st, 0.5).mul(0.6)).mul(grain(6, 0.1)).mul(macro(st, 0.13)) as N3, st);
+    case 'gravel': {
+      // Broad dusty and compacted ballast/oil patches break up repeating pebble tiles across large yards.
+      const patch = smoothstep(float(0.28), float(0.74), noiseAt(st, 0.045, 'r'));
+      const oil = smoothstep(float(0.58), float(0.84), noiseAt(st, 0.14, 'g'));
+      const tint = mix(vec3(0.92, 0.94, 0.98), vec3(1.08, 1.01, 0.93), patch);
+      const tone = mix(float(0.84), float(1.16), patch).mul(float(1).sub(oil.mul(0.22)));
+      return base.mul(tint).mul(tone).mul(grain(1.2, 0.08)).mul(macro(st, 0.14)) as N3;
+    }
     case 'tile': {
       const grout = grooves(x, px, 0.3, 0.008).mul(grooves(y, py, 0.3, 0.008));
       return mix(accent, base, grout) as N3;
@@ -820,7 +836,13 @@ export function surfaceMaterial(finish: Finish, baked: Baked, options: { readonl
       const surface = exposed ? (mix(read, under, exposed) as N3) : read;
       relief.assign(surface);
       // Open ground's stones and cracks are in the relief: dirt lies in the low places, stone stands pale.
-      if (HEX_FAMILIES.has(finish.family)) a.assign(a.mul(mix(float(0.74), float(1.1), smoothstep(float(0.12), float(0.62), surface.z))));
+      // Macro windblown dust/packed patches soften crevices over broad swaths so open yards don't read as repeating Voronoi wallpaper.
+      if (HEX_FAMILIES.has(finish.family)) {
+        const fill = smoothstep(float(0.38), float(0.78), noiseAt(st, 0.075, 'r'));
+        const lo = mix(float(0.76), float(0.92), fill);
+        const hi = mix(float(1.09), float(1.02), fill);
+        a.assign(a.mul(mix(lo, hi, smoothstep(float(0.12), float(0.62), surface.z))));
+      }
     }
     return vec4(a, 1);
   })();
@@ -839,9 +861,20 @@ export interface TerrainColors {
 /** Rock showing through wherever ground is too steep to hold anything. */
 const BARE_ROCK = 0x6e645a;
 
+/** Grazing glint strength for open-ground surfaces: bright snow and steep/wet rock catch low-angle sheen, matte soil/grass stays diffuse. */
+export const OPEN_GROUND_GLINT = {
+  base: 0.015,
+  snowBoost: 0.11,
+  rockBoost: 0.075,
+  specPower: 26,
+  grazingPower: 4,
+  skySheen: 0.14,
+} as const;
+
 /**
  * Lights open ground with no bake yet (ticket 10 bakes it): a hemisphere of sky,
- * the sun by its angle, and the realtime shadow near the player.
+ * the sun by its angle, subtle grazing specular/sheen (snow & rock glint vs matte
+ * soil/grass), and the realtime shadow near the player.
  */
 class OpenGroundModel extends LightingModel {
   readonly #albedo: N3;
@@ -874,11 +907,23 @@ class OpenGroundModel extends LightingModel {
   override finish(builder: NodeBuilder): void {
     const context = builder.context as unknown as { outgoingLight: N3 };
     const n = this.#normal;
+    const wn = normalWorld as unknown as N3;
     const up = n.y.mul(0.5).add(0.5);
-    const field = skyLight(normalWorld as unknown as N3);
+    const field = skyLight(wn);
     const sky = mix(vec3(0.16, 0.16, 0.2) as unknown as N3, (light.skyZenith as unknown as N3).mul(1.4).add(0.2), up).mul(field.open);
-    const sun = sunColor.mul(max(dot(n, sunDir), float(0)).mul(this.#mask).mul(field.sun));
-    const lit = this.#albedo.mul(sky.add(sun).add(this.#point));
+    const sunVis = this.#mask.mul(field.sun);
+    const sun = sunColor.mul(max(dot(n, sunDir), float(0)).mul(sunVis));
+    // Low-cost grazing specular & roughness variation: snow (bright & cool) and bare rock slopes catch subtle glint while soil/grass stays matte.
+    const luma = dot(this.#albedo, vec3(0.2126, 0.7152, 0.0722));
+    const snow = smoothstep(float(0.42), float(0.72), luma);
+    const slope = float(1).sub(smoothstep(float(0.6), float(0.84), wn.y));
+    const glint = float(OPEN_GROUND_GLINT.base).add(snow.mul(OPEN_GROUND_GLINT.snowBoost)).add(slope.mul(OPEN_GROUND_GLINT.rockBoost));
+    const v = normalize(cameraPosition.sub(positionWorld)) as unknown as N3;
+    const h = normalize(sunDir.add(v)) as unknown as N3;
+    const spec = sunColor.mul(sunVis).mul(pow(max(dot(n, h), float(0)), float(OPEN_GROUND_GLINT.specPower)).mul(glint));
+    const grazing = pow(float(1).sub(clamp(dot(n, v), float(0), float(1))), float(OPEN_GROUND_GLINT.grazingPower));
+    const sheen = horizonColor.mul(field.open).mul(grazing.mul(glint).mul(OPEN_GROUND_GLINT.skySheen));
+    const lit = this.#albedo.mul(sky.add(sun).add(this.#point)).add(spec).add(sheen);
     context.outgoingLight.assign(haze((this.#glow ? lit.add(this.#glow) : lit) as N3));
   }
 }
@@ -1069,13 +1114,18 @@ function layeredGround(colors: TerrainColors, paint: N3, flat: N, coarse: N): No
     });
     If(open.lessThan(1) as never, () => {
       const side = (uvs: N2, gx: N2, gy: N2) => (texture(photos, uvs as never).depth(int(cliff)).grad(gx as never, gy as never) as unknown as N4).rgb as N3;
+      // Low-frequency vertical warp breaks up horizontal strata banding on tall mountains.
+      const cliffWarp = noiseAt(p, 0.015, 'r').sub(0.5).mul(2.2);
+      const qw = vec3(q.x, q.y.add(cliffWarp), q.z) as N3;
+      const rockMacro = noiseAt(p, 0.022, 'g').sub(0.5).mul(0.32).add(1);
       const along = (v: N3) => vec2(v.z, v.y.negate()) as N2;
       const over = (v: N3) => vec2(v.x, v.y.negate()) as N2;
-      rock.assign(side(along(q), along(qx), along(qy)).mul(across.x).add(side(over(q), over(qx), over(qy)).mul(across.y)));
+      rock.assign(side(along(qw), along(qx), along(qy)).mul(across.x).add(side(over(qw), over(qx), over(qy)).mul(across.y)).mul(rockMacro));
     });
     // The photo's own detail over the cell's palette colour: its mean divided out.
     const tint = clamp(paint.div(max(means.element(layer) as unknown as N3, vec3(0.01, 0.01, 0.01))), vec3(0.15, 0.15, 0.15), vec3(5, 5, 5)) as N3;
-    const patch = noiseAt(p, 1 / GROUND_PATCH, 'r').sub(0.5).mul(GROUND_PATCH_STRENGTH * 2).add(1).mul(coarse.mul(0.08).add(1)) as N;
+    const macroWide = noiseAt(p, 1 / 58, 'g').sub(0.5).mul(0.22).add(1) as N;
+    const patch = noiseAt(p, 1 / GROUND_PATCH, 'r').sub(0.5).mul(GROUND_PATCH_STRENGTH * 2).add(1).mul(macroWide).mul(coarse.mul(0.08).add(1)) as N;
     // The photo's +y runs up its picture, which is the world's -z.
     const lean = bump.xy.mul(2).sub(1).mul(GROUND_RELIEF) as N2;
     albedo.assign(mix(rock.mul(rockTint), photo.mul(tint), open).mul(patch));

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { STATS, WEAPON_IDS, isShellReload, type PlayerOutput, type WeaponId } from '@duty-shooter/fps-core';
 import { Box3, Matrix4, Mesh, Quaternion, Vector3 } from 'three/webgpu';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { HOLDS, Soldier, soldierModel, type Look } from '../src/soldier';
+import { HOLDS, SLOT_FINISH, Soldier, soldierModel, type Look } from '../src/soldier';
 import { buildM4A1 } from '../src/viewmodel/m4a1';
 import { loadTestSoldier } from './helpers/soldier';
 
@@ -108,6 +108,13 @@ function gunBounds(id: WeaponId): Box3 {
 }
 
 describe('the third-person soldier holding each weapon', () => {
+  it('separates cloth, matte helmet, ballistic vest and lens roughness for silhouette readability', () => {
+    expect(SLOT_FINISH.uniform![1]).toBeGreaterThan(SLOT_FINISH.helmet![1]);
+    expect(SLOT_FINISH.helmet![1]).toBeGreaterThan(SLOT_FINISH.vest![1]);
+    expect(SLOT_FINISH.vest![1]).toBeGreaterThan(SLOT_FINISH.lens![1]);
+    expect(SLOT_FINISH.uniform![1] - SLOT_FINISH.vest![1]).toBeGreaterThanOrEqual(0.3);
+  });
+
   it('takes its hold points from the weapon models: the stock at the butt plate, the hands on the gun', () => {
     for (const id of WEAPON_IDS) {
       const box = gunBounds(id);

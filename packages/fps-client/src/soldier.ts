@@ -19,9 +19,10 @@ import {
   Sphere,
   Vector3,
 } from 'three/webgpu';
-import { attribute, float, mix, mx_noise_float, positionGeometry, smoothstep } from 'three/tsl';
+import { attribute, cameraPosition, clamp, dot, float, length, materialEmissive, max, mix, mx_noise_float, normalize, normalWorld, positionGeometry, positionWorld, pow, smoothstep } from 'three/tsl';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { horizonColor, skyZenith, sunColor, sunDir } from './surface-materials';
 import { KIT_RIGS } from './viewmodel/kit';
 import { LEFT_PALM, RIGHT_PALM, palmFrame } from './viewmodel/m4a1';
 
@@ -260,20 +261,25 @@ const ORIGIN = new Vector3();
 /** A clip's joint on the other side of the body, for playing it mirrored. */
 const MIRRORED = Object.fromEntries(JOINTS.map((j) => [j, (j.endsWith('L') ? `${j.slice(0, -1)}R` : j.endsWith('R') ? `${j.slice(0, -1)}L` : j) as Joint])) as Record<Joint, Joint>;
 
-/** How much camouflage each slot's cloth takes, and how rough it is. */
-const SLOT_FINISH: Readonly<Record<string, readonly [number, number]>> = {
-  uniform: [1, 0.92],
-  trousers: [1, 0.92],
-  vest: [0.45, 0.8],
-  pouch: [0.45, 0.8],
-  strap: [0, 0.75],
+/**
+ * How much camouflage each slot's cloth takes, and how rough it is.
+ * Deliberate material separation: ultra-matte woven cloth (uniform/trousers) vs
+ * satin-matte ballistic nylon (vest/pouch/strap) vs matte-composite helmet and leather boots,
+ * so silhouettes and body regions read crisply at 25-100 m.
+ */
+export const SLOT_FINISH: Readonly<Record<string, readonly [number, number]>> = {
+  uniform: [1, 0.95],
+  trousers: [1, 0.95],
+  vest: [0.45, 0.56],
+  pouch: [0.45, 0.6],
+  strap: [0, 0.52],
   skin: [0, 0.62],
-  helmet: [0.6, 0.66],
-  boots: [0, 0.58],
-  sole: [0, 0.8],
-  accent: [0, 0.7],
-  lens: [0, 0.18],
-  glove: [0, 0.74],
+  helmet: [0.6, 0.78],
+  boots: [0, 0.44],
+  sole: [0, 0.82],
+  accent: [0, 0.68],
+  lens: [0, 0.12],
+  glove: [0, 0.64],
 };
 /** The baked shade (the model's colour attribute) is this strong: 0 would ignore it. */
 const SHADE = 0.85;
@@ -281,8 +287,9 @@ const SHADE = 0.85;
 /**
  * The body's material: each vertex's colour is its slot's, already darkened by the model's baked shade; over it,
  * in the body's own space so it stays put as the soldier moves, a camouflage of darker blotches and paler flecks
- * on the cloth and a fine weave everywhere, and each slot's own roughness. The shoulder pads take none of it:
- * they are the team's colour and have to read as one flat mark.
+ * on the cloth and a fine weave everywhere, and each slot's own roughness. A subtle, grounded sky/sun Fresnel
+ * rim-light (physical grazing sheen, not a glowing outline) separates the silhouette against dark interiors and snow.
+ * The shoulder pads take no camo: they are the team's colour and have to read as one flat mark.
  */
 function bodyMaterial(): MeshStandardNodeMaterial {
   const material = new MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.8, metalness: 0 });
@@ -290,11 +297,12 @@ function bodyMaterial(): MeshStandardNodeMaterial {
   // Over the vertex colours, which the material multiplies in itself.
   material.colorNode = bodyNodes.color;
   material.roughnessNode = bodyNodes.roughness;
+  material.emissiveNode = bodyNodes.rim;
   return material;
 }
 
 /**
- * The body's colour and roughness, built once and worn by every soldier. Three keys a shader on its nodes
+ * The body's colour, roughness and grounded Fresnel rim, built once and worn by every soldier. Three keys a shader on its nodes
  * themselves, so a body with nodes of its own built a shader of its own: about 15 ms at every soldier's first
  * appearance. Sharing them, every body shares one shader; each keeps its own material for its hit flash.
  */
@@ -307,7 +315,19 @@ function bodyFinish() {
   const fleck = smoothstep(0.16, 0.24, mx_noise_float(positionGeometry.mul(13).add(11.3)));
   const weave = mx_noise_float(positionGeometry.mul(170)).mul(0.05).add(1);
   const cloth = mix(float(1), float(0.7), blotch.mul(camo)).mul(mix(float(1), float(1.26), fleck.mul(camo))).mul(camo.mul(0.08).add(1));
-  return { color: cloth.mul(weave), roughness: finish.y.add(blotch.mul(camo).mul(0.04)) };
+  // Grounded physical grazing sheen from the active sky and sun (preserves hit-flash via materialEmissive).
+  const toEye = cameraPosition.sub(positionWorld);
+  const dist = length(toEye);
+  const viewDir = normalize(toEye);
+  const n = normalWorld;
+  const fresnel = pow(float(1).sub(clamp(dot(n, viewDir), float(0), float(1))), float(3.4));
+  const skyCatch = smoothstep(float(-0.2), float(0.75), n.y);
+  const sunCatch = pow(max(dot(n, sunDir), float(0)).mul(0.55).add(max(dot(viewDir.negate(), sunDir), float(0)).mul(0.45)), float(1.5));
+  const rangeGain = mix(float(0.75), float(1.05), smoothstep(float(8), float(45), dist));
+  const skySheen = mix(horizonColor, skyZenith, float(0.5)).mul(skyCatch.mul(0.13));
+  const sunSheen = sunColor.mul(sunCatch.mul(0.11));
+  const rim = materialEmissive.add(skySheen.add(sunSheen).mul(fresnel).mul(rangeGain));
+  return { color: cloth.mul(weave), roughness: finish.y.add(blotch.mul(camo).mul(0.04)), rim };
 }
 
 /** How dark the model's baked shade leaves a piece on the whole, 0 to 1 (1 with none baked): what the far stand-in's box of it is darkened by. */

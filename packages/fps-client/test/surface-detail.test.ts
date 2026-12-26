@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { box } from '@duty-shooter/fps-core';
 import { GRIME_MARKS, MOST_GRIME, SCATTER_FINISHES, grimeQuads, layoutSurfaces, scatterPlacements, type Scatter, type SurfaceSpec } from '@duty-shooter/fps-client/surfaces';
 import { cornerCreases, cornerEdges, creaseEdges, openEdges } from '../src/surfaces/edges';
+import { AERIAL_VISTA, OPEN_GROUND_GLINT } from '../src/surface-materials';
 
 const finishes = { dirt: { family: 'dirt', color: 0xb9925f }, road: { family: 'asphalt', color: 0x746e61 }, wall: { family: 'plaster', color: 0xcccccc } } as const;
 const spec = (looks: SurfaceSpec['looks']): SurfaceSpec => ({ finishes, looks, decorations: [], indoor: [] });
@@ -161,5 +162,21 @@ describe('grime', () => {
 
   it('lays damp from the foot of the wall', () => {
     for (const q of quads.filter((m) => m.mark === 'damp')) expect(lowest(q)).toBeCloseTo(0);
+  });
+});
+
+describe('open-ground glint and aerial vista invariants', () => {
+  it('keeps snow and rock grazing glint above matte soil while staying subtle', () => {
+    expect(OPEN_GROUND_GLINT.base).toBeGreaterThan(0);
+    expect(OPEN_GROUND_GLINT.snowBoost).toBeGreaterThan(OPEN_GROUND_GLINT.rockBoost);
+    expect(OPEN_GROUND_GLINT.base + OPEN_GROUND_GLINT.snowBoost + OPEN_GROUND_GLINT.rockBoost).toBeLessThan(0.35);
+    expect(OPEN_GROUND_GLINT.specPower).toBeGreaterThanOrEqual(16);
+  });
+
+  it('activates aerial-perspective blue-shift past close-quarters ranges and caps total haze', () => {
+    expect(AERIAL_VISTA.near).toBeGreaterThanOrEqual(100);
+    expect(AERIAL_VISTA.far).toBeGreaterThan(AERIAL_VISTA.near);
+    expect(AERIAL_VISTA.blueShift).toBeGreaterThan(0.2);
+    expect(AERIAL_VISTA.maxHaze).toBeLessThan(0.95);
   });
 });

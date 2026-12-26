@@ -2,7 +2,7 @@ import { createWorld, type PlayerOutput, type Solid, type Vec3 } from '@duty-sho
 import { box } from '@duty-shooter/fps-core/harness';
 import { Box3, Mesh, Scene, Vector3, type Object3D } from 'three/webgpu';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { BODIES, CAMERA_CLEARANCE, PlayersView, SOLDIER_LEVELS } from '../src/players-view';
+import { BODIES, CAMERA_CLEARANCE, CONTACT_SHADOW, PlayersView, SOLDIER_LEVELS, contactShadowSpec } from '../src/players-view';
 import { Soldier } from '../src/soldier';
 import { loadTestSoldier } from './helpers/soldier';
 
@@ -211,12 +211,40 @@ describe('player presentation', () => {
       draws++;
       triangles += (mesh.geometry.index?.count ?? mesh.geometry.getAttribute('position').count) / 3;
     });
-    // One skinned mesh: eight soldiers in view cost 8 draw calls, 16 with their shadows.
-    expect(draws).toBe(1);
+    // One skinned mesh per soldier plus one shared instanced contact-shadow mesh for all soldiers.
+    expect(draws).toBe(2);
     expect(triangles).toBeLessThan(10_000);
     const size = new Box3().setFromObject(scene).getSize(new Vector3());
     expect(size.y).toBeGreaterThan(1.5);
     expect(size.y).toBeLessThan(2);
+    view.dispose();
+  });
+
+  it('draws one shared instanced contact shadow under standing/crouching soldiers and fades it when jumping', () => {
+    const stand = contactShadowSpec(0, 'stand');
+    const crouch = contactShadowSpec(0, 'crouch');
+    const prone = contactShadowSpec(0, 'prone');
+    const midJump = contactShadowSpec(1.0, 'stand');
+    const highJump = contactShadowSpec(CONTACT_SHADOW.maxHeight + 0.5, 'stand');
+    expect(stand.radius).toBeLessThan(crouch.radius);
+    expect(crouch.radius).toBeLessThan(prone.radius);
+    expect(stand.opacity).toBeGreaterThan(midJump.opacity);
+    expect(midJump.opacity).toBeGreaterThan(0);
+    expect(midJump.radius).toBeGreaterThan(stand.radius);
+    expect(highJump.opacity).toBe(0);
+
+    const floor = box({ min: [-20, -1, -20], max: [20, 0, 20], material: 'concrete' });
+    const scene = new Scene();
+    const view = new PlayersView(scene, createWorld([floor]), null);
+    view.update([player('player', 'p1'), { ...player('player', 'p2'), position: [3, 0, 0] as Vec3 }], 1 / 60);
+    const shadowMesh = scene.getObjectByName('soldier-contact-shadows') as Mesh & { count: number };
+    expect(shadowMesh).toBeDefined();
+    expect(shadowMesh.visible).toBe(true);
+    expect(shadowMesh.count).toBe(2);
+    // Jumping high above the floor fades the contact shadow out completely.
+    view.update([{ ...player('player', 'p1'), position: [0, CONTACT_SHADOW.maxHeight + 1, 0] as Vec3, movement: 'airborne' }], 1 / 60);
+    expect(shadowMesh.count).toBe(0);
+    expect(shadowMesh.visible).toBe(false);
     view.dispose();
   });
 

@@ -120,6 +120,8 @@ const FINISHES: Readonly<Record<string, Finish>> = {
   'container.red': { family: 'sheetMetal', color: 0x8e3326 },
   'container.green': { family: 'sheetMetal', color: 0x3d6b4a },
   'container.white': { family: 'sheetMetal', color: 0xcfcbc0 },
+  'container.grime': { family: 'sheetMetal', color: 0x202224, roughness: 0.92, metalness: 0.15 },
+  'container.hardware': { family: 'sheetMetal', color: 0x4f555c, roughness: 0.42, metalness: 0.72 },
   loco: { family: 'paint', color: 0x2e4a3a },
   'loco.cab': { family: 'paint', color: 0xd3a43a },
   buffer: { family: 'paint', color: 0xb23a2a },
@@ -452,7 +454,58 @@ type Paint = 'blue' | 'red' | 'green' | 'white';
 /** A shipping container (a `container-<length in cm>-<paint>` model) from its footprint, `height` tall, resting at `y`; it lies along its footprint's longer side. */
 function container(b: Builder, x0: number, x1: number, z0: number, z1: number, height: number, paint: Paint, y = 0): void {
   const along = x1 - x0 >= z1 - z0;
-  b.model(`container-${size(Math.max(x1 - x0, z1 - z0))}-${paint}`, [(x0 + x1) / 2, y, (z0 + z1) / 2], along ? 0 : Math.PI / 2, () => block(b, x0, x1, z0, z1, height, 'metal', 'container', y));
+  let solid!: Solid;
+  b.model(`container-${size(Math.max(x1 - x0, z1 - z0))}-${paint}`, [(x0 + x1) / 2, y, (z0 + z1) / 2], along ? 0 : Math.PI / 2, () => {
+    solid = block(b, x0, x1, z0, z1, height, 'metal', 'container', y);
+  });
+  // Grounded weathering & industrial steel hardware (stays within 3.5 cm of the solid):
+  // 1. Base-dirt grime / shadow skirt along the lower 22 cm of all four faces.
+  const sk = 0.018;
+  b.decorateBox(solid, [x0 - sk, y + 0.005, z0 - sk], [x1 + sk, y + 0.22, z1 + sk], 'container.grime');
+  // 2. Heavy ISO corner casting brackets at all eight corners.
+  const c = 0.22;
+  const cp = 0.028;
+  for (const cx of [x0, x1 - c]) {
+    for (const cz of [z0, z1 - c]) {
+      for (const cy of [y, y + height - c]) {
+        b.decorateBox(solid, [cx - cp, cy, cz - cp], [cx + c + cp, cy + c, cz + c + cp], 'container.hardware');
+      }
+    }
+  }
+  // 3. End-door perimeter frame, center seam, and four vertical cam-locking bars with waist latches.
+  const dp = 0.032;
+  const bar = 0.044;
+  if (along) {
+    const w = z1 - z0;
+    for (const endX of [x0, x1]) {
+      const a = Math.min(endX - dp, endX + 0.01);
+      const d = Math.max(endX + dp, endX - 0.01);
+      // Top & bottom door frame rails + center split seam.
+      b.decorateBox(solid, [a, y + height - 0.14, z0 + 0.18], [d, y + height - 0.04, z1 - 0.18], 'container.hardware');
+      b.decorateBox(solid, [a, y + 0.14, z0 + 0.18], [d, y + 0.22, z1 - 0.18], 'container.hardware');
+      b.decorateBox(solid, [a, y + 0.18, (z0 + z1) / 2 - 0.02], [d, y + height - 0.12, (z0 + z1) / 2 + 0.02], 'container.grime');
+      // Four vertical door-locking bars and latches.
+      for (const f of [0.22, 0.38, 0.62, 0.78]) {
+        const bz = z0 + w * f;
+        b.decorateBox(solid, [a, y + 0.16, bz - bar / 2], [d, y + height - 0.1, bz + bar / 2], 'container.hardware');
+        b.decorateBox(solid, [a, y + 0.95, bz - 0.06], [d, y + 1.08, bz + 0.06], 'container.hardware');
+      }
+    }
+  } else {
+    const w = x1 - x0;
+    for (const endZ of [z0, z1]) {
+      const a = Math.min(endZ - dp, endZ + 0.01);
+      const d = Math.max(endZ + dp, endZ - 0.01);
+      b.decorateBox(solid, [x0 + 0.18, y + height - 0.14, a], [x1 - 0.18, y + height - 0.04, d], 'container.hardware');
+      b.decorateBox(solid, [x0 + 0.18, y + 0.14, a], [x1 - 0.18, y + 0.22, d], 'container.hardware');
+      b.decorateBox(solid, [(x0 + x1) / 2 - 0.02, y + 0.18, a], [(x0 + x1) / 2 + 0.02, y + height - 0.12, d], 'container.grime');
+      for (const f of [0.22, 0.38, 0.62, 0.78]) {
+        const bx = x0 + w * f;
+        b.decorateBox(solid, [bx - bar / 2, y + 0.16, a], [bx + bar / 2, y + height - 0.1, d], 'container.hardware');
+        b.decorateBox(solid, [bx - 0.06, y + 0.95, a], [bx + 0.06, y + 1.08, d], 'container.hardware');
+      }
+    }
+  }
 }
 
 /** The crates of a roof climb: each a sure mantle up from the last, and the high one out of reach from the ground. */

@@ -1,6 +1,6 @@
 import { INTERMISSION, type ChargeSite, type Ladder, type Material, type NavOptions, type Solid, type SpawnPoint, type Vec3, type Zone } from '@duty-shooter/fps-core';
 import { linearRgb, normalize, type EndingShot, type Finish, type Lamp, type Lighting, type Look } from '@duty-shooter/fps-client/surfaces';
-import { Builder, groundTiles, type Opening, type Rect } from './builder';
+import { Builder, groundTiles, type Opening, type Rect, type WallTrim } from './builder';
 import type { CameraKey, CameraSpot, IndoorZone, MapDefinition } from './definition';
 import { MAP_CATALOGUE } from './catalogue';
 import { facingOpen } from './spawn-facing';
@@ -157,6 +157,8 @@ const FINISHES: Readonly<Record<string, Finish>> = {
   dock: { family: 'concrete', color: 0xb3ab9c, accent: 0x958e81 },
   'dock.top': { family: 'concrete', color: 0xa69e90, accent: 0x8a8377 },
   steel: { family: 'paint', color: 0x3e4143 },
+  conduit: { family: 'paint', color: 0x484d50, roughness: 0.46, metalness: 0.5 },
+  vent: { family: 'louvre', color: 0x595e5a },
   hazard: { family: 'paint', color: 0xdfae2e },
   tower: { family: 'paint', color: 0xc4522f },
   'tower.deck': { family: 'sheetMetal', color: 0x6e6a65 },
@@ -216,8 +218,8 @@ const FLAT_ROOF: Look = { side: 'trim', top: 'roof.flat', bottom: 'house.inside'
 
 /** A door in a wall, from `from` along it. */
 const door = (from: number): Opening => ({ from, to: from + DOOR_W, bottom: 0, top: DOOR_H });
-/** A glazed window from `from` to `to` along a wall. */
-const glazed = (from: number, to: number, bottom = 1.0, top = 2.2): Opening => ({ from, to, bottom, top, pane: 'glass' });
+/** A glazed window from `from` to `to` along a wall, with steel sash bars. */
+const glazed = (from: number, to: number, bottom = 1.0, top = 2.2): Opening => ({ from, to, bottom, top, pane: 'glass', sash: 'steel' });
 
 interface RoomSpec {
   /** The walls' centre lines. */
@@ -230,20 +232,22 @@ interface RoomSpec {
   readonly thickness: number;
   readonly material: Material;
   readonly look: Look;
+  readonly trim?: readonly WallTrim[];
   readonly north?: readonly Opening[];
   readonly south?: readonly Opening[];
   readonly west?: readonly Opening[];
   readonly east?: readonly Opening[];
 }
 
-/** Four walls round a rectangle: the north and south walls run the full length, the west and east walls fit between them. */
-function room(b: Builder, r: RoomSpec): void {
+/** Four walls round a rectangle: the north and south walls run the full length, the west and east walls fit between them. Returns the full-height pieces per wall. */
+function room(b: Builder, r: RoomSpec): { north: Solid[]; south: Solid[]; west: Solid[]; east: Solid[] } {
   const t = r.thickness / 2;
-  const common = { thickness: r.thickness, bottom: r.bottom, height: r.height, material: r.material, look: r.look };
-  b.wall({ along: 'x', at: r.z0, from: r.x0 - t, to: r.x1 + t, openings: r.north ?? [], ...common });
-  b.wall({ along: 'x', at: r.z1, from: r.x0 - t, to: r.x1 + t, openings: r.south ?? [], ...common });
-  b.wall({ along: 'z', at: r.x0, from: r.z0 + t, to: r.z1 - t, openings: r.west ?? [], ...common });
-  b.wall({ along: 'z', at: r.x1, from: r.z0 + t, to: r.z1 - t, openings: r.east ?? [], ...common });
+  const common = { thickness: r.thickness, bottom: r.bottom, height: r.height, material: r.material, look: r.look, ...(r.trim ? { trim: r.trim } : {}) };
+  const north = b.wall({ along: 'x', at: r.z0, from: r.x0 - t, to: r.x1 + t, openings: r.north ?? [], ...common });
+  const south = b.wall({ along: 'x', at: r.z1, from: r.x0 - t, to: r.x1 + t, openings: r.south ?? [], ...common });
+  const west = b.wall({ along: 'z', at: r.x0, from: r.z0 + t, to: r.z1 - t, openings: r.west ?? [], ...common });
+  const east = b.wall({ along: 'z', at: r.x1, from: r.z0 + t, to: r.z1 - t, openings: r.east ?? [], ...common });
+  return { north, south, west, east };
 }
 
 /** A size in a model's name, in whole centimetres (tools/map/station-nine.py names its models the same way; three.js would mangle a dot). */
@@ -526,7 +530,28 @@ function buildBunker(b: Builder): void {
   const doors = BUNKER_DOORS.map((x) => door(x));
   // The walls run up to the roof's top, round the slab: no ledge at the slab's foot to pull up on from a jump.
   const walls = { ...wallLook('bunker', 'bunker.inside'), top: 'roof.flat' };
-  room(b, { x0: x0 + h, x1: x1 - h, z0: z0 + h, z1: z1 - h, bottom: 0, height: roof, thickness: t, material: 'concrete', look: walls, north: doors, south: doors });
+  const doorFrames: readonly WallTrim[] = [{ face: -1, frames: 'steel' }, { face: 1, frames: 'steel' }];
+  const built = room(b, { x0: x0 + h, x1: x1 - h, z0: z0 + h, z1: z1 - h, bottom: 0, height: roof, thickness: t, material: 'concrete', look: walls, trim: doorFrames, north: doors, south: doors });
+  // Roof fascia overhang trim along all full-height wall pieces, plus industrial louver vents and steel electrical conduits.
+  for (const piece of [...built.north, ...built.south, ...built.west, ...built.east]) {
+    b.decorateBox(piece, [piece.min[0] - 0.035, roof - 0.2, piece.min[2] - 0.035], [piece.max[0] + 0.035, roof + 0.015, piece.max[2] + 0.035], 'steel');
+  }
+  // Center bays on north and south facades: recessed exhaust louver vent + vertical electrical conduit drop.
+  const northMid = built.north[1];
+  if (northMid) {
+    b.decorateBox(northMid, [-0.85, 2.05, z0 - 0.04], [0.85, 2.65, z0 + 0.02], 'vent');
+    b.decorateBox(northMid, [-1.45, 0.2, z0 - 0.038], [-1.37, roof - 0.2, z0 + 0.02], 'conduit');
+    b.decorateBox(northMid, [-1.52, 1.35, z0 - 0.042], [-1.3, 1.62, z0 + 0.02], 'steel');
+  }
+  const southMid = built.south[1];
+  if (southMid) {
+    b.decorateBox(southMid, [-0.85, 2.05, z1 - 0.02], [0.85, 2.65, z1 + 0.04], 'vent');
+    b.decorateBox(southMid, [1.37, 0.2, z1 - 0.02], [1.45, roof - 0.2, z1 + 0.038], 'conduit');
+    b.decorateBox(southMid, [1.3, 1.35, z1 - 0.02], [1.52, 1.62, z1 + 0.042], 'steel');
+  }
+  // End walls: upper ventilation louvers clear of the ladders.
+  if (built.west[0]) b.decorateBox(built.west[0], [x0 - 0.04, 1.95, -1.6], [x0 + 0.02, 2.55, 0.2], 'vent');
+  if (built.east[0]) b.decorateBox(built.east[0], [x1 - 0.02, 1.95, -1.6], [x1 + 0.04, 2.55, 0.2], 'vent');
   b.add([x0 + t, ceiling, z0 + t], [x1 - t, roof, z1 - t], 'concrete', { look: { side: 'bunker.inside', top: 'roof.flat', bottom: 'bunker.inside' } });
   // The racks against each end wall, the console in the middle, facing north.
   for (const s of [-1, 1] as const) {
@@ -592,15 +617,37 @@ function buildHouse(b: Builder, s: 1 | -1): void {
   const [nw0, nw1] = along(18.5, 20.5);
   const [sw0, sw1] = along(22.5, 24);
   const side = [door(15.5)];
-  room(b, {
+  const built = room(b, {
     ...spec, bottom: 0, height: HOUSE.height, material: 'sheetMetal', look: wallLook('house', 'house.inside'),
+    trim: [{ face: -1, frames: 'steel' }, { face: 1, frames: 'steel' }],
     north: [door(n0), glazed(nw0, nw1)],
     south: [door(s0), glazed(sw0, sw1)],
     west: s > 0 ? side : [],
     east: s > 0 ? [] : side,
   });
   const t = HOUSE.wall / 2;
-  b.add([x0 - t, HOUSE.height, HOUSE.z0 - t], [x1 + t, HOUSE.roof, HOUSE.z1 + t], 'sheetMetal', { look: FLAT_ROOF });
+  const roofSlab = b.add([x0 - t, HOUSE.height, HOUSE.z0 - t], [x1 + t, HOUSE.roof, HOUSE.z1 + t], 'sheetMetal', { look: FLAT_ROOF });
+  // Roof overhang fascia trim around the generator house roofline.
+  b.decorateBox(roofSlab, [x0 - t - 0.042, HOUSE.height - 0.03, HOUSE.z0 - t - 0.042], [x1 + t + 0.042, HOUSE.roof + 0.02, HOUSE.z1 + t + 0.042], 'steel');
+  // Industrial louver exhaust vents and electrical conduit drops along the road-facing north wall and outer gable wall.
+  const northPiece = built.north[1] ?? built.north[0];
+  if (northPiece) {
+    const mx = (northPiece.min[0] + northPiece.max[0]) / 2;
+    if (northPiece.max[0] - northPiece.min[0] > 1.2) {
+      b.decorateBox(northPiece, [mx - 0.55, 1.9, HOUSE.z0 - t - 0.04], [mx + 0.55, 2.55, HOUSE.z0 - t + 0.02], 'vent');
+    }
+    b.decorateBox(northPiece, [northPiece.min[0] + 0.25, 0.15, HOUSE.z0 - t - 0.038], [northPiece.min[0] + 0.33, HOUSE.height - 0.05, HOUSE.z0 - t + 0.02], 'conduit');
+    b.decorateBox(northPiece, [northPiece.min[0] + 0.18, 1.35, HOUSE.z0 - t - 0.042], [northPiece.min[0] + 0.4, 1.65, HOUSE.z0 - t + 0.02], 'steel');
+  }
+  const outerWall = s > 0 ? built.east[0] : built.west[0];
+  if (outerWall) {
+    const faceX = s > 0 ? x1 + t : x0 - t;
+    const xLo = Math.min(faceX - s * 0.02, faceX + s * 0.04);
+    const xHi = Math.max(faceX - s * 0.02, faceX + s * 0.04);
+    b.decorateBox(outerWall, [xLo, 1.85, 15.2], [xHi, 2.55, 17.6], 'vent');
+    b.decorateBox(outerWall, [xLo, 0.2, 18.4], [xHi, HOUSE.height - 0.05, 18.48], 'conduit');
+    b.decorateBox(outerWall, [xLo, 0.2, 18.7], [xHi, HOUSE.height - 0.05, 18.78], 'conduit');
+  }
   // The generator, against the far end, and drums by the road door.
   const [g0, g1] = span(s, 21.2, 25.0);
   b.model('generator', [(g0 + g1) / 2, 0, 17.3], s > 0 ? 0 : Math.PI, () => block(b, g0, g1, 16.5, 18.1, 1.8, 'metal', 'generator'));
@@ -687,7 +734,23 @@ function buildScreens(b: Builder): void {
       const { z, kind } = piece;
       const [x0, x1] = span(s, SCREENS.x[0], SCREENS.x[1]);
       if (kind === 'hut') {
-        b.model('instrument-hut', [(x0 + x1) / 2, 0, (z[0] + z[1]) / 2], s > 0 ? Math.PI / 2 : -Math.PI / 2, () => block(b, x0, x1, z[0], z[1], 2.6, 'concrete', 'hut'));
+        let hut!: Solid;
+        b.model('instrument-hut', [(x0 + x1) / 2, 0, (z[0] + z[1]) / 2], s > 0 ? Math.PI / 2 : -Math.PI / 2, () => {
+          hut = block(b, x0, x1, z[0], z[1], 2.6, 'concrete', 'hut');
+        });
+        // Guardhouse/instrument-hut architectural detailing: roof overhang fascia, base plinth, framed door/window trim, vent & conduit.
+        const midZ = (z[0] + z[1]) / 2;
+        b.decorateBox(hut, [x0 - 0.04, 2.42, z[0] - 0.04], [x1 + 0.04, 2.62, z[1] + 0.04], 'steel');
+        b.decorateBox(hut, [x0 - 0.02, 0.01, z[0] - 0.02], [x1 + 0.02, 0.2, z[1] + 0.02], 'steel');
+        // Spawn-facing & lane-facing window/doorway frame silhouettes, exhaust vent and electrical conduit drop.
+        for (const faceX of [x0, x1]) {
+          const out = faceX === x1 ? 1 : -1;
+          const xa = Math.min(faceX - out * 0.015, faceX + out * 0.038);
+          const xb = Math.max(faceX - out * 0.015, faceX + out * 0.038);
+          b.decorateBox(hut, [xa, 1.95, midZ - 0.55], [xb, 2.32, midZ + 0.55], 'vent');
+          b.decorateBox(hut, [xa, 0.2, z[0] + 0.22], [xb, 2.42, z[0] + 0.3], 'conduit');
+          b.decorateBox(hut, [xa, 1.25, z[0] + 0.16], [xb, 1.52, z[0] + 0.36], 'steel');
+        }
       } else if (kind === 'container') {
         container(b, x0, x1, z[0], z[1], 'paint' in piece ? piece.paint : 'olive');
       } else if (kind === 'crates') {
