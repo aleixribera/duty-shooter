@@ -43,10 +43,13 @@ describe('the sound traps', () => {
 describe('a far gunshot', () => {
   it('has a voice for each family: the sniper rolls longest and cracks ahead of its boom, a light gun is over soonest', () => {
     const far = (w: keyof typeof FAR_FAMILY) => renderFar(createRng(3), SR, FAR_FAMILY[w])[0]!;
-    for (const w of ['m4a1', 'sniper', 'shotgun', 'smg', 'pistol'] as const) expect(clean(far(w))).toBe(true);
-    expect(FAR_FAMILY.smg).toBe(FAR_FAMILY.pistol);
+    for (const w of ['m4a1', 'dmr', 'sniper', 'shotgun', 'smg', 'pistol', 'revolver'] as const) expect(clean(far(w))).toBe(true);
+    expect(FAR_FAMILY.revolver).toBe(FAR_FAMILY.pistol);
+    expect(FAR_FAMILY.smg).toBe('smg');
+    expect(FAR_FAMILY.dmr).toBe('dmr');
     expect(tail(far('sniper'))).toBeGreaterThan(tail(far('m4a1')));
-    expect(tail(far('pistol'))).toBeLessThan(tail(far('m4a1')));
+    expect(tail(far('pistol'))).toBeLessThan(tail(far('smg')));
+    expect(tail(far('smg'))).toBeLessThan(tail(far('m4a1')));
     // The crack, then a hush, then the report: the round outruns the sound of its own shot.
     const sniper = far('sniper');
     expect(rms(sniper, 0, 0.005)).toBeGreaterThan(rms(sniper, 0.02, 0.05) * 3);
