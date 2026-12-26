@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { HEARTBEAT_FULL, Heartbeat, LOW_HEALTH, WORLD_OPEN_HZ, dangerCutoff, dangerLevel, heartbeatGap, heartbeatLevel, tinnitusStrength } from '../src/audio/danger';
+import { HEARTBEAT_FULL, Heartbeat, LOW_HEALTH, TINNITUS, WORLD_OPEN_HZ, dangerCutoff, dangerLevel, heartbeatGap, heartbeatLevel, tinnitusStrength } from '../src/audio/danger';
+import { explosionVoice } from '../src/audio/arsenal';
 import { DEFAULT_MIX, DUCK, DuckEnvelope, VOICE_DUCK_DB, busGain, dbToLinear, mergeMix, musicDuck, nearMissDuck, speechSeconds, speechVolume } from '../src/audio/mix';
 import { BAR, FINAL_TEN, LAST_MINUTE, LOOP, MUSIC_SCENES, MenuArranger, MusicDirector, RISER_SECONDS, countdownAct, geigerTicks, matchScene, planScene, tension, type MatchMoment } from '../src/audio/music/scene';
 import { BED_SECONDS, LOOPED, STEMS, renderStem } from '../src/audio/music/score';
 import { SIREN_BLAST_SECONDS, SIREN_FALL_SECONDS, SIREN_HOLD_SECONDS, SIREN_OVERLAP, SIREN_RISE_SECONDS, sirenBlast } from '../src/audio/countdown';
 import { createRng } from '../src/audio/dsp';
 import { busOf, distanceGain, mixLevel, reverbSend, softClipCurve } from '../src/audio/system';
-import { slideVoice } from '../src/audio/foley';
+import { mantleVoice, slideVoice } from '../src/audio/foley';
 import { GUN_GAME_LADDER_LENGTH } from '@duty-shooter/fps-core';
 import {
   chargeDropVoice,
@@ -387,6 +388,36 @@ describe('nearly dead', () => {
     expect(tinnitusStrength(9, 40)).toBe(0);
     expect(tinnitusStrength(20, 40)).toBe(0);
     expect(tinnitusStrength(1, 0)).toBe(0);
+    // Crisp blast tinnitus gain sits in 0.09-0.12 (well under clipping).
+    expect(TINNITUS.gain).toBeGreaterThanOrEqual(0.09);
+    expect(TINNITUS.gain).toBeLessThanOrEqual(0.12);
+  });
+
+  it('layers sub-bass pressure + rolling debris tail into frag explosions and two-beat ledge-grab + push-off into mantles without clipping', () => {
+    const peakOf = (buf: Float32Array) => {
+      let peak = 0;
+      for (const v of buf) peak = Math.max(peak, Math.abs(v));
+      return peak;
+    };
+    const rmsRange = (buf: Float32Array, fromS: number, toS: number) => {
+      const a = Math.max(0, Math.floor(fromS * SR));
+      const b = Math.min(buf.length, Math.floor(toS * SR));
+      let sum = 0;
+      for (let i = a; i < b; i++) sum += buf[i]! * buf[i]!;
+      return Math.sqrt(sum / Math.max(1, b - a));
+    };
+    const blast = hear(explosionVoice(), 'explosion', { position: [5, 0, 0] }, 5);
+    expect(peakOf(blast)).toBeGreaterThan(0.15);
+    expect(peakOf(blast)).toBeLessThanOrEqual(1);
+    // Rolling debris/shrapnel tail still audible past 0.4 s.
+    expect(rmsRange(blast, 0.4, 1.2)).toBeGreaterThan(0.01);
+
+    const mantle = hear(mantleVoice(), 'mantle', { local: true }, null);
+    expect(peakOf(mantle)).toBeGreaterThan(0.05);
+    expect(peakOf(mantle)).toBeLessThanOrEqual(1);
+    // Beat 1 (ledge grab 0..0.14 s) and Beat 2 (push-off 0.22..0.44 s) both carry clear energy.
+    expect(rmsRange(mantle, 0, 0.14)).toBeGreaterThan(0.01);
+    expect(rmsRange(mantle, 0.22, 0.44)).toBeGreaterThan(0.01);
   });
 });
 

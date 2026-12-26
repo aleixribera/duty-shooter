@@ -241,6 +241,8 @@ export class GamePipeline {
   /** The nuke's white-out and colour grade, 0..1 (see `setNuke`). */
   readonly #flash = uniform(0);
   readonly #grade = uniform(0);
+  /** Flashbang overexposure white-gold bloom burn-in & recovery, 0..1 (see `setBlind`). */
+  readonly #blind = uniform(0);
   /** The picture's moods, 0..1 each (see `setMood`). */
   readonly #drain = uniform(0);
   readonly #dread = uniform(0);
@@ -310,6 +312,14 @@ export class GamePipeline {
           const graded = warm.mul(warm).div(warm.add(0.12)).mul(1.02);
           res.assign(mix(mix(res, graded, this.#grade), vec3(1.7, 1.6, 1.45), this.#flash));
         });
+        // Flashbang overexposed white-gold burn-in & smooth recovery: hot white-gold center bloom lifting highlights first.
+        If(this.#blind.greaterThan(0), () => {
+          const radial = float(1).sub(smoothstep(float(0.15), float(0.95), length(screenUV.sub(0.5).mul(vec2(1.1, 0.9)))));
+          const hot = mix(vec3(2.05, 1.82, 1.32), vec3(2.55, 2.38, 1.98), radial);
+          const exposure = float(1).add(this.#blind.mul(2.8));
+          const burned = res.mul(exposure);
+          res.assign(mix(burned, hot, smoothstep(float(0), float(0.85), this.#blind.mul(float(0.85).add(radial.mul(0.25))))));
+        });
         return vec4(res, 1);
       })();
       return out as unknown as Node<'vec4'>;
@@ -317,8 +327,9 @@ export class GamePipeline {
     const composite = finish(color);
     // Only real highlights bloom (flashes, glints), not sunlit ground. Its bright pass is drawn at half size and blurred
     // wide, so it reads the raw composited highlights directly without running filmLook/mooded grain & vignette a second time.
+    const rawOver = mix(image.sample(screenUV).rgb.add(shaft), vm.rgb, vm.a);
     const bloomSource = vec4(
-      mix(mix(image.sample(screenUV).rgb.add(shaft), vm.rgb, vm.a), vec3(1.7, 1.6, 1.45), this.#flash),
+      mix(mix(rawOver, vec3(1.7, 1.6, 1.45), this.#flash), vec3(2.4, 2.15, 1.65), this.#blind.mul(0.85)),
       1,
     ) as unknown as Node<'vec4'>;
     this.#bloom = bloom(bloomSource, BLOOM, 0.35, 1.6);
@@ -399,6 +410,11 @@ export class GamePipeline {
   setNuke(flash: number, grade: number): void {
     this.#flash.value = flash;
     this.#grade.value = grade;
+  }
+
+  /** Flashbang overexposure white-gold bloom burn-in & recovery (0 to 1). */
+  setBlind(amount: number): void {
+    this.#blind.value = Math.max(0, Math.min(1, amount));
   }
 
   /**

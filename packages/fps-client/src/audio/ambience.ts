@@ -196,8 +196,83 @@ export function hum(sr: number, rng: Rng): Float32Array {
   return crossfade(out, sr, OVERLAP);
 }
 
-/** How loud each ambient voice plays (before distance): the loudness test holds these under footsteps and gunfire. */
-const AMBIENT_GAIN = { wind: 0.019, birds: 0.011, creak: 0.018, radio: 0.021, horn: 0.012, couplings: 0.015, hum: 0.012 } as const;
+/** Alpine wind over Frostbite Peaks: thinner, colder stereo gusts with high ridge whistle. */
+export function alpineWind(sr: number, rng: Rng): Float32Array {
+  const drift = wobble(rng, WIND_SECONDS, 1.3, 0.5);
+  const gust = (t: number) => (drift(t) - 0.5) / 1.0;
+  const air = white(sr, WIND_SECONDS, rng);
+  bp(air, sr, (t) => 520 + 460 * Math.max(0, gust(t)), 0.9);
+  hp(air, sr, 95);
+  shape(air, sr, (t) => 0.48 + 0.52 * Math.max(0, gust(t)));
+  const ridge = white(sr, WIND_SECONDS, rng);
+  bp(ridge, sr, (t) => 1180 + 780 * Math.max(0, gust(t)), 4.5);
+  shape(ridge, sr, (t) => (Math.max(0, gust(t) - 0.35) * 1.55) ** 2);
+  const out = buffer(sr, WIND_SECONDS);
+  mix(out, air, sr, 0, 0.9);
+  mix(out, ridge, sr, 0, 0.55);
+  finish(out, sr, 0.5, 65);
+  return crossfade(out, sr, 1.2);
+}
+
+/** Mutant Jungle canopy bed: soft leaf rustle with faint high-canopy cicada/insect shimmer. */
+export function jungleCanopy(sr: number, rng: Rng): Float32Array {
+  const out = buffer(sr, WIND_SECONDS);
+  const breeze = wobble(rng, WIND_SECONDS, 1.9, 0.45);
+  const leaves = white(sr, WIND_SECONDS, rng);
+  bp(leaves, sr, (t) => 1700 + 900 * breeze(t), 0.7);
+  hp(leaves, sr, 650);
+  shape(leaves, sr, (t) => 0.4 + 0.55 * breeze(t));
+  mix(out, leaves, sr, 0, 0.75);
+  // Subtle pulsing canopy insect chorus.
+  const chorus = white(sr, WIND_SECONDS, rng);
+  bp(chorus, sr, 4600, 3.2);
+  shape(chorus, sr, (t) => 0.28 * (0.55 + 0.45 * Math.sin(t * 22 + Math.sin(t * 3.1) * 2)));
+  mix(out, chorus, sr, 0, 0.42);
+  finish(out, sr, 0.5, 250);
+  return crossfade(out, sr, 1.2);
+}
+
+/** Rogue Harbor coastal atmosphere: distant gulls + wooden dock creak + gentle surf hush. */
+export function harborGulls(sr: number, rng: Rng): Float32Array {
+  const out = buffer(sr, 2.4);
+  // Distant gull call: two curved harmonic cries.
+  const calls = 1 + Math.floor(rng.next() * 2);
+  let at = 0.08;
+  for (let c = 0; c < calls; c++) {
+    const len = rng.range(0.32, 0.52);
+    const f0 = rng.range(1650, 2100);
+    const f1 = f0 * rng.range(0.68, 0.78);
+    let phase = 0;
+    const start = Math.round(at * sr);
+    const count = Math.round(len * sr);
+    for (let i = 0; i < count && start + i < out.length; i++) {
+      const u = i / count;
+      const pitch = u < 0.25 ? f0 * (0.9 + 0.4 * u) : f0 + (f1 - f0) * ((u - 0.25) / 0.75);
+      phase += pitch / sr;
+      const env = Math.sin(Math.PI * u) ** 1.3;
+      const sig = Math.sin(2 * Math.PI * phase) + 0.45 * Math.sin(4 * Math.PI * phase) + 0.18 * Math.sin(6 * Math.PI * phase);
+      out[start + i] = (out[start + i] ?? 0) + sig * env * 0.42;
+    }
+    at += len + rng.range(0.18, 0.35);
+  }
+  // Subtle dock timber creak under the gull call.
+  modes(out, sr, rng.range(0.6, 1.3), [rng.range(260, 320), rng.range(540, 620)], [1, 0.45], [0.06, 0.03], 0.18);
+  return finish(out, sr, 0.5, 180);
+}
+
+/** How loud each ambient voice plays (before distance): raised slightly for world depth while the loudness test holds all strictly >= 6 dB under footsteps and gunfire. */
+const AMBIENT_GAIN = {
+  wind: 0.02,
+  birds: 0.0115,
+  creak: 0.018,
+  radio: 0.021,
+  horn: 0.013,
+  couplings: 0.015,
+  hum: 0.012,
+  alpine: 0.018,
+  jungle: 0.015,
+  harbor: 0.011,
+} as const;
 
 export const windVoice = (): Voice & VoiceExtras =>
   synthVoice({
@@ -205,13 +280,61 @@ export const windVoice = (): Voice & VoiceExtras =>
     variants: 3,
     keys: ['wind'],
     key: () => 'wind',
-    // Wind is all lows: a quarter-rate render is plenty.
-    render: (_k, rng, sr) => [upsample(wind(sr / 4, rng), samples(sr, WIND_SECONDS))],
+    // Stereo decorrelated wind bed at quarter-rate so the outdoor world breathes around both ears.
+    render: (_k, rng, sr) => [
+      upsample(wind(sr / 4, rng), samples(sr, WIND_SECONDS)),
+      upsample(wind(sr / 4, rng), samples(sr, WIND_SECONDS)),
+    ],
     // Indoors the walls take most of it.
     gain: (p) => AMBIENT_GAIN.wind * unit(p.intensity, 1),
     rateJitter: 0.03,
     gainJitterDb: 1,
     duration: WIND_SECONDS,
+  });
+
+export const alpineWindVoice = (): Voice & VoiceExtras =>
+  synthVoice({
+    id: 'ambientAlpine',
+    variants: 2,
+    keys: ['alpine'],
+    key: () => 'alpine',
+    render: (_k, rng, sr) => [
+      upsample(alpineWind(sr / 4, rng), samples(sr, WIND_SECONDS)),
+      upsample(alpineWind(sr / 4, rng), samples(sr, WIND_SECONDS)),
+    ],
+    gain: (p) => AMBIENT_GAIN.alpine * unit(p.intensity, 1),
+    rateJitter: 0.03,
+    gainJitterDb: 1,
+    duration: WIND_SECONDS,
+  });
+
+export const jungleCanopyVoice = (): Voice & VoiceExtras =>
+  synthVoice({
+    id: 'ambientJungle',
+    variants: 2,
+    keys: ['jungle'],
+    key: () => 'jungle',
+    render: (_k, rng, sr) => [
+      upsample(jungleCanopy(sr / 2, rng), samples(sr, WIND_SECONDS)),
+      upsample(jungleCanopy(sr / 2, rng), samples(sr, WIND_SECONDS)),
+    ],
+    gain: (p) => AMBIENT_GAIN.jungle * unit(p.intensity, 1),
+    rateJitter: 0.03,
+    gainJitterDb: 1,
+    duration: WIND_SECONDS,
+  });
+
+export const harborGullsVoice = (): Voice & VoiceExtras =>
+  synthVoice({
+    id: 'ambientHarbor',
+    variants: 4,
+    keys: ['harbor'],
+    key: () => 'harbor',
+    render: (_k, rng, sr) => [harborGulls(sr, rng)],
+    gain: () => AMBIENT_GAIN.harbor,
+    rateJitter: 0.06,
+    gainJitterDb: 2,
+    duration: 2.4,
   });
 
 export const birdsVoice = (): Voice & VoiceExtras =>

@@ -105,8 +105,8 @@ export interface MapDefinition {
   readonly nuke: { readonly groundZero: Vec3; readonly siren: Vec3; readonly shot: EndingShot } | null;
   /** The end-of-match freight train (drawn and heard only), or null for a map that never ends in one. */
   readonly train: FreightTrain | null;
-  /** What the map makes heard: the wind everywhere, and at a place birds, a sign, a radio, a far horn, shunting or a humming lamp. */
-  readonly ambience: readonly ({ readonly kind: 'wind' } | { readonly kind: 'birds' | 'sign' | 'radio' | 'horn' | 'couplings' | 'hum'; readonly position: Vec3 })[];
+  /** What the map makes heard: the wind everywhere, and at a place birds, a sign, a radio, a far horn, shunting, a humming lamp, or biome beds. */
+  readonly ambience: readonly ({ readonly kind: 'wind' } | { readonly kind: 'birds' | 'sign' | 'radio' | 'horn' | 'couplings' | 'hum' | 'alpine' | 'jungle' | 'harbor'; readonly position: Vec3 })[];
   /** Small visual-only fires, with no effect on collision or damage. */
   readonly fires?: readonly Vec3[];
   /** The rocks and dry shrubs strewn over its ground. */

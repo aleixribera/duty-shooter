@@ -127,6 +127,10 @@ const PROFILES: Record<SoundEventName, Profile> = {
   ambientHorn: { cap: 1, ref: 300, rolloff: 0.3, send: 0.5, indoorSend: 0.3 },
   ambientCouplings: { cap: 2, ref: 20, rolloff: 0.6, send: 0.4, indoorSend: 0.3 },
   ambientHum: { cap: 4, ref: 1.5, rolloff: 1.6, send: 0.05, indoorSend: 0.15 },
+  // Zero Island biome-distinct stereo beds: wide radius so each biome breathes as you enter it, staying below footsteps/gunfire.
+  ambientAlpine: { cap: 2, ref: 75, rolloff: 0.7, send: 0.2, indoorSend: 0.15, level: 0.8 },
+  ambientJungle: { cap: 2, ref: 65, rolloff: 0.8, send: 0.25, indoorSend: 0.15, level: 0.8 },
+  ambientHarbor: { cap: 3, ref: 45, rolloff: 0.8, send: 0.35, indoorSend: 0.2 },
   // The freight train: heard all over the yard, and loud.
   trainHorn: { cap: 2, ref: 60, rolloff: 0.5, send: 0.5, indoorSend: 0.3 },
   trainRumble: { cap: 4, ref: 15, rolloff: 0.8, send: 0.4, indoorSend: 0.3 },

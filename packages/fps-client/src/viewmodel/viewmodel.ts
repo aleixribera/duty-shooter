@@ -635,6 +635,8 @@ export class Viewmodel {
   readonly #kickYaw = new Spring(260, 18);
   /** How the gun moves with the body (ticket 10): one offset on the pivot, so every gun hung from it has it. */
   readonly #motion = new WeaponMotion();
+  #prevAction: ViewmodelState['action'] = 'ready';
+  #prevAds = 0;
   /** How far the gun is swung out of the way for a mantle, eased, 0 to 1. */
   #mantle = 0;
   #boltCycle = 1;
@@ -752,6 +754,11 @@ export class Viewmodel {
   /** The holder's footstep sounded: the bob lands with it. */
   footfall(): void {
     this.#motion.footfall();
+  }
+
+  /** Crisp spring-overshoot impulse for draw, reload, mag-seat, bolt-release, pump-rack, ADS snap, or melee impact. */
+  punch(y: number, pitch: number, roll: number): void {
+    this.#motion.punch(y, pitch, roll);
   }
 
   resize(aspect: number): void {
@@ -955,6 +962,14 @@ export class Viewmodel {
     const lowered = !g ? 0 : g.phase === 'cook' ? ease(Math.min(1, g.time / 0.18)) : 1 - ease(Math.min(1, Math.max(0, (g.time - FRAG_LETGO) / (throwTime - FRAG_LETGO))));
 
     // Procedural layers.
+    const weight = row.handling.adsTime.value / STATS.weapons.m4a1.handling.adsTime.value;
+    // Crisp spring-overshoot settle when draw or reload completes, or on ADS snap in/out (never on kill).
+    if (this.#prevAction === 'draw' && state.action === 'ready') this.#motion.punch(-0.08 * weight, 0.14 * weight, -0.14 * weight);
+    else if (this.#prevAction === 'reload' && state.action === 'ready') this.#motion.punch(-0.06 * weight, 0.12 * weight, 0.16 * weight);
+    if (this.#prevAds < 0.85 && ads >= 0.85) this.#motion.punch(-0.045, 0.08, -0.16);
+    else if (this.#prevAds >= 0.85 && ads < 0.85) this.#motion.punch(-0.03, -0.06, 0.12);
+    this.#prevAction = state.action;
+    this.#prevAds = ads;
     this.#kickZ.update(dt);
     this.#kickPitch.update(dt);
     this.#kickYaw.update(dt);
@@ -969,7 +984,7 @@ export class Viewmodel {
       strafe: state.velocity ? strafeSpeed(state.velocity, state.yaw ?? 0) : 0,
       rise: state.velocity?.[1] ?? 0,
       lookDelta: state.lookDelta,
-      weight: row.handling.adsTime.value / STATS.weapons.m4a1.handling.adsTime.value,
+      weight,
       // A reload carries on through a sprint, so the gun stays in its reload pose rather than the sprint cant.
       carries: state.action !== 'melee' && state.action !== 'reload',
     });

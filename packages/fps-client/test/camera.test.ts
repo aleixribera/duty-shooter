@@ -1,7 +1,7 @@
 import { usercmd, type PlayerOutput, type Solid } from '@duty-shooter/fps-core';
 import { box, createHeadlessMatch, playerClip } from '@duty-shooter/fps-core/harness';
 import { describe, expect, it } from 'vitest';
-import { FirstPersonCamera, MOVE_FOV, mantleView, nearMissFlinch, shotPose } from '../src/camera';
+import { FirstPersonCamera, MOVE_FOV, handlingImpulse, mantleView, nearMissFlinch, shotPose } from '../src/camera';
 import { DEFAULT_SETTINGS } from '../src/settings';
 
 const DEG = Math.PI / 180;
@@ -61,6 +61,32 @@ describe('near-miss suppression micro-camera-flinch', () => {
     expect(pose.pitch).toBeCloseTo(-0.1, 9);
     expect(Math.abs(cam.camera.rotation.z)).toBeGreaterThan(0);
     expect(Math.abs(cam.camera.rotation.z)).toBeLessThan(1 * DEG);
+  });
+});
+
+describe('weapon handling micro-camera-impulses (zero kill-dip)', () => {
+  it('applies subtle roll/pitch impulses on mag-seat, bolt-release, pump-rack, draw, and melee impact without impairing aim', () => {
+    for (const cue of ['magIn', 'boltRelease', 'pumpRack', 'meleeHit', 'draw'] as const) {
+      const h = handlingImpulse(cue);
+      expect(Math.abs(h.pitch) + Math.abs(h.roll)).toBeGreaterThan(0.2);
+      expect(Math.abs(h.pitch)).toBeLessThan(1);
+    }
+    const cam = new FirstPersonCamera();
+    const p = player('walk');
+    const frame = { prev: p, cur: p, alpha: 0, look: { yaw: 0.25, pitch: 0.05 }, cmd: { yaw: 0, pitch: 0 }, dt: 1 / 60 };
+    cam.update(frame, DEFAULT_SETTINGS);
+    cam.handling('magIn');
+    const pose = cam.update(frame, DEFAULT_SETTINGS);
+    expect(pose.yaw).toBeCloseTo(0.25, 9);
+    expect(pose.pitch).toBeCloseTo(0.05, 9);
+    expect(Math.abs(cam.camera.rotation.z)).toBeGreaterThan(0);
+    // Disabled cleanly when cameraMotion is 0.
+    const camZero = new FirstPersonCamera();
+    const noMotion = { ...DEFAULT_SETTINGS, cameraMotion: 0 };
+    camZero.update(frame, noMotion);
+    camZero.handling('pumpRack');
+    camZero.update(frame, noMotion);
+    expect(camZero.camera.rotation.z).toBeCloseTo(0, 9);
   });
 });
 

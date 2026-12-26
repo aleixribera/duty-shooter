@@ -97,8 +97,19 @@ export class WeaponMotion {
   readonly #prone = new Spring(110, 15);
   readonly #slide = new Spring(150, 17);
   readonly #sprint = new Spring(130, 17);
+  /** Crisp underdamped settle springs for draw, reload, mag-seat, bolt-release, pump-rack, melee, and ADS snap. */
+  readonly #settleY = new Spring(210, 14);
+  readonly #settlePitch = new Spring(220, 14);
+  readonly #settleRoll = new Spring(190, 13);
   #time = 0;
   readonly #out: WeaponOffset = { p: [0, 0, 0], r: [0, 0, 0], sprint: 0 };
+
+  /** A tactile spring-overshoot impulse on draw, reload, mag-seat, bolt-release, pump-rack, ADS snap, or melee impact. */
+  punch(y: number, pitch: number, roll: number): void {
+    this.#settleY.velocity += y;
+    this.#settlePitch.velocity += pitch;
+    this.#settleRoll.velocity += roll;
+  }
 
   /** A landing from `fallHeight` metres: the gun drops and nods by how fast the body came down. */
   land(fallHeight: number): void {
@@ -132,9 +143,14 @@ export class WeaponMotion {
     this.#prone.update(dt, stance === 'prone' ? 1 : 0);
     this.#slide.update(dt, sliding ? 1 : 0);
     this.#sprint.update(dt, sprinting && input.carries ? 1 : 0);
+    this.#settleY.update(heavy);
+    this.#settlePitch.update(heavy);
+    this.#settleRoll.update(heavy);
 
     // Everything below is hip-only, and the setting's to scale.
     const hip = (1 - input.ads) * input.amount;
+    // Tactile settle punch stays crisp during transitions and attenuates strongly while fully aimed so sight alignment holds steady.
+    const settleScale = (1 - 0.78 * input.ads) * input.amount;
     const walk = this.stride.amount * (1 + Math.max(0, this.#sprint.value) * 0.8);
     const bobX = this.stride.side * BOB_SIDE * walk;
     const bobY = (this.stride.lift - 1) * BOB_DOWN * walk;
@@ -148,11 +164,11 @@ export class WeaponMotion {
 
     const out = this.#out;
     out.p[0] = (bobX + this.#swayX.value * 0.6 - tilt * STRAFE_LAG + posed(0, 'p')) * hip;
-    out.p[1] = (bobY + this.#swayY.value * 0.5 + this.#air.value + dip * LAND_DROP + posed(1, 'p')) * hip + breath;
+    out.p[1] = (bobY + this.#swayY.value * 0.5 + this.#air.value + dip * LAND_DROP + posed(1, 'p')) * hip + this.#settleY.value * 0.045 * settleScale + breath;
     out.p[2] = posed(2, 'p') * hip;
-    out.r[0] = (this.#swayY.value * 0.6 + -this.#air.value * AIR_PITCH + dip * LAND_NOD + posed(0, 'r')) * hip;
+    out.r[0] = (this.#swayY.value * 0.6 + -this.#air.value * AIR_PITCH + dip * LAND_NOD + posed(0, 'r')) * hip + this.#settlePitch.value * 0.14 * settleScale;
     out.r[1] = (this.#swayX.value * 0.8 + this.stride.side * 0.012 * walk + posed(1, 'r')) * hip;
-    out.r[2] = (bobX * 2 + this.#swayX.value * 1.2 - tilt * STRAFE_ROLL + posed(2, 'r')) * hip;
+    out.r[2] = (bobX * 2 + this.#swayX.value * 1.2 - tilt * STRAFE_ROLL + posed(2, 'r')) * hip + this.#settleRoll.value * 0.18 * settleScale;
     out.sprint = this.#sprint.value;
     return out;
   }

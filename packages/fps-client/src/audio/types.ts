@@ -67,6 +67,9 @@ export type SoundEventName =
   | 'ambientHorn' // a train's horn far out on the plain
   | 'ambientCouplings' // wagons being shunted somewhere out of sight
   | 'ambientHum' // one segment of a sodium lamp's hum
+  | 'ambientAlpine' // Zero Island Frostbite Peaks stereo alpine ridge wind
+  | 'ambientJungle' // Zero Island Mutant Jungle stereo canopy rustle & insects
+  | 'ambientHarbor' // Zero Island Rogue Harbor coastal gulls & dock creak
   | 'trainHorn' // the end-of-match freight train's horn
   | 'trainRumble' // one segment of the train going by, from its nearest point (intensity: 1 at the locos, 0 down the wagons)
   | 'trainClack' // one bogie of the train over the rail joint nearest the listener

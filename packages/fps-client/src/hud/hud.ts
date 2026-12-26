@@ -42,9 +42,11 @@ const CSS = `
 .ds-hit.kill.head i::after { background: var(--ds-gold); box-shadow: 0 0 6px color-mix(in srgb, var(--ds-gold) 75%, transparent); }
 .ds-hit.shielded i { width: 6px; left: -3px; height: 1.6px; top: -0.8px; background: var(--ds-text-2); }
 .ds-dmg { position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
-.ds-dmg div { position: absolute; left: -70px; top: -230px; width: 140px; height: 40px; border-radius: 50% 50% 0 0 / 100% 100% 0 0; border-top: 6px solid color-mix(in srgb, var(--ds-alert) 85%, transparent); filter: blur(0.6px); transform-origin: 70px 230px; }
-.ds-blind { position: absolute; inset: 0; background: var(--ds-text); opacity: 0; }
+.ds-dmg div { position: absolute; left: calc(var(--ds-arc-w, 140px) * -0.5); top: -230px; width: var(--ds-arc-w, 140px); height: 42px; border-radius: 50% 50% 0 0 / 100% 100% 0 0; border-top: var(--ds-arc-t, 6px) solid var(--ds-alert); box-shadow: inset 0 4px 10px -4px color-mix(in srgb, var(--ds-alert) 85%, transparent); filter: drop-shadow(0 0 var(--ds-arc-g, 8px) color-mix(in srgb, var(--ds-alert) 70%, transparent)); transform-origin: calc(var(--ds-arc-w, 140px) * 0.5) 230px; }
+/* Flashbang overexposed white-gold radial highlight layer (paired with HDR bloom burn-in in pipeline.ts). */
+.ds-blind { position: absolute; inset: 0; background: radial-gradient(ellipse at center, var(--ds-text) 0%, color-mix(in srgb, var(--ds-light) 90%, var(--ds-text)) 45%, var(--ds-light) 100%); opacity: 0; }
 .ds-vignette { position: absolute; inset: 0; background: radial-gradient(ellipse at center, transparent 45%, var(--ds-blood) 100%); opacity: 0; }
+.ds-concuss { position: absolute; inset: 0; background: radial-gradient(ellipse at center, transparent 36%, color-mix(in srgb, var(--ds-ink) 78%, var(--ds-light)) 100%); opacity: 0; }
 /* A plate is one flat surface over the world: no outline, no rounding. */
 .ds-plate { border: 0; border-radius: 0; text-shadow: none; }
 /* Health and ammo rest on unlit plates at the bottom corners (DESIGN.md, HUD: low light). Their figures are display type. */
@@ -493,7 +495,59 @@ interface Indicator {
   readonly el: HTMLDivElement;
   /** World yaw from the player toward the attacker. */
   readonly worldYaw: number;
+  /** Incoming hit damage (HP), used to scale arc thickness, glow and opacity. */
+  readonly damage: number;
   age: number;
+}
+
+/** Directional damage arc timing: crisp 60 ms pop-in + 700 ms exponential decay. */
+export const DAMAGE_ARC_POP_S = 0.06;
+export const DAMAGE_ARC_DECAY_S = 0.7;
+export const DAMAGE_ARC_LIFE_S = DAMAGE_ARC_POP_S + DAMAGE_ARC_DECAY_S;
+
+/**
+ * Severity-scaled directional damage arc presentation: scales thickness (4..11 px),
+ * width (120..176 px), Backlit alert glow (6..20 px), and peak opacity (0.62..1) by
+ * incoming damage (light graze vs heavy chunk), with crisp 60 ms pop-in and 700 ms
+ * exponential decay.
+ */
+export function damageArcStyle(damage: number, age: number): {
+  readonly severity: number;
+  readonly thicknessPx: number;
+  readonly widthPx: number;
+  readonly glowPx: number;
+  readonly opacity: number;
+  readonly scale: number;
+} {
+  const severity = Math.min(1, Math.max(0, (damage - 10) / 55));
+  const thicknessPx = 4 + 7 * severity;
+  const widthPx = 120 + 56 * severity;
+  const glowPx = 6 + 14 * severity;
+  const peakOpacity = 0.62 + 0.38 * severity;
+  if (age < 0 || age >= DAMAGE_ARC_LIFE_S) {
+    return { severity, thicknessPx, widthPx, glowPx, opacity: 0, scale: 1 };
+  }
+  if (age < DAMAGE_ARC_POP_S) {
+    const f = age / DAMAGE_ARC_POP_S;
+    const ease = 1 - (1 - f) * (1 - f);
+    return { severity, thicknessPx, widthPx, glowPx, opacity: peakOpacity * (0.2 + 0.8 * ease), scale: 1.12 - 0.12 * ease };
+  }
+  const decay = (age - DAMAGE_ARC_POP_S) / DAMAGE_ARC_DECAY_S;
+  const env = Math.exp(-3.4 * decay) * (1 - decay * decay);
+  return { severity, thicknessPx, widthPx, glowPx, opacity: Math.max(0, peakOpacity * env), scale: 1 };
+}
+
+/**
+ * Smooth exponential flashbang burn-in & recovery envelope (0..1): holds high peak
+ * overexposure briefly, then decays smoothly along an exponential curve with no flat cut.
+ */
+export function blindRecovery(elapsed: number, duration: number, strength: number): number {
+  if (elapsed < 0 || elapsed >= duration || duration <= 0 || strength <= 0) return 0;
+  const peak = Math.min(1, 0.55 + 0.6 * strength);
+  const hold = duration * 0.28;
+  if (elapsed <= hold) return peak;
+  const u = (elapsed - hold) / Math.max(1e-4, duration - hold);
+  return Math.max(0, peak * Math.exp(-2.8 * u) * (1 - u * u));
 }
 
 /**
@@ -639,8 +693,10 @@ export class Hud {
   readonly #spectator: SpectatorPanel;
   readonly #card: MatchCardView;
   readonly #recap: HTMLDivElement;
+  readonly #concuss: HTMLDivElement;
   #traceShots: { yaw: number; pitch: number }[] = [];
   #flash = 0;
+  #concussion = 0;
   readonly #html = new WeakMap<HTMLElement, string>();
   /** What each element was last given, so a frame writes to the page only what changed. */
   readonly #texts = new WeakMap<HTMLElement, string>();
@@ -664,6 +720,7 @@ export class Hud {
     this.root = el('div', 'ds-hud ds-ui', parent);
     this.#scope = el('div', 'ds-scope', this.root, '<i class="h"></i><i class="v"></i><i class="h thick"></i><i class="h thick r"></i><i class="v thick"></i><i class="tick-v t1"></i><i class="tick-v t2"></i><i class="tick-h l1"></i><i class="tick-h r1"></i>');
     this.#vignette = el('div', 'ds-vignette', this.root);
+    this.#concuss = el('div', 'ds-concuss', this.root);
     this.#blind = el('div', 'ds-blind', this.root);
     this.#allies = new AllyTagsView(this.root);
     this.#grenades = new GrenadeWarningsView(this.root);
@@ -792,12 +849,22 @@ export class Hud {
     return true;
   }
 
-  /** A hit taken from an attacker at world yaw `worldYaw` (the direction from you to them). */
-  damage(worldYaw: number): void {
+  /** A hit taken from an attacker at world yaw `worldYaw` (the direction from you to them), scaled by incoming damage severity. */
+  damage(worldYaw: number, damage = 25): void {
     const div = document.createElement('div');
+    const style = damageArcStyle(damage, 0);
+    div.style.setProperty('--ds-arc-t', `${style.thicknessPx.toFixed(1)}px`);
+    div.style.setProperty('--ds-arc-w', `${Math.round(style.widthPx)}px`);
+    div.style.setProperty('--ds-arc-g', `${style.glowPx.toFixed(1)}px`);
     this.#dmg.append(div);
-    this.#indicators.push({ el: div, worldYaw, age: 0 });
-    this.#flash = 1;
+    this.#indicators.push({ el: div, worldYaw, damage, age: 0 });
+    this.#flash = Math.min(1, Math.max(this.#flash, 0.55 + 0.45 * style.severity));
+  }
+
+  /** Radial concussive vignette impulse from a close frag blast (0..1). */
+  concussion(strength: number): void {
+    const s = Math.min(1, Math.max(0, strength));
+    if (s > this.#concussion) this.#concussion = s;
   }
 
   /** A kill feed line; `bots` marks which side of it is a bot, `gun` names what did it, `teams` colours each name by its team (team modes), and `down` says the victim went Downed rather than out. */
@@ -1002,18 +1069,24 @@ export class Hud {
     this.#out = out;
     this.#score.update(dt);
 
-    // Damage indicators point at the attacker relative to where you are looking now.
+    // Damage indicators point at the attacker relative to where you are looking now, scaled by incoming severity.
     for (const ind of this.#indicators) {
       ind.age += dt;
       const rel = ind.worldYaw - (self?.yaw ?? 0);
-      ind.el.style.transform = `rotate(${(-rel * 180) / Math.PI}deg)`;
-      ind.el.style.opacity = String(Math.max(0, 1 - ind.age / 1.6));
+      const arc = damageArcStyle(ind.damage, ind.age);
+      ind.el.style.transform = `rotate(${(-rel * 180) / Math.PI}deg) scale(${fixed(arc.scale)})`;
+      ind.el.style.opacity = fixed(arc.opacity);
     }
-    while (this.#indicators[0] && this.#indicators[0].age > 1.6) this.#indicators.shift()?.el.remove();
+    while (this.#indicators[0] && this.#indicators[0].age >= DAMAGE_ARC_LIFE_S) this.#indicators.shift()?.el.remove();
     this.#flash = Math.max(0, this.#flash - dt * 2.5);
+    this.#concussion = Math.max(0, this.#concussion * Math.exp(-dt / 0.32));
+    if (this.#concussion < 0.005) this.#concussion = 0;
     const hurt = self ? 1 - self.health / 100 : 0;
-    this.#style(this.#blind, 'opacity', fixed(state.blinded ?? 0));
-    this.#style(this.#vignette, 'opacity', fixed(Math.min(1, hurt * 0.9 + this.#flash * 0.35)));
+    // The HUD radial highlight complements the HDR bloom burn-in in pipeline.ts without flattening the scene into an opaque white card.
+    const blind = state.blinded ?? 0;
+    this.#style(this.#blind, 'opacity', fixed(blind * 0.72));
+    this.#style(this.#concuss, 'opacity', fixed(this.#concussion * 0.65));
+    this.#style(this.#vignette, 'opacity', fixed(Math.min(1, hurt * 0.9 + this.#flash * 0.35 + this.#concussion * 0.25)));
 
     const health = self ? Math.max(0, Math.round(self.health)) : 0;
     const bars = barsShown(self);

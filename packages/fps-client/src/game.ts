@@ -56,7 +56,7 @@ import { COUNTDOWN_VOICES, CountdownSounds, sirenSpot } from './countdown-sounds
 import { FirstPersonCamera, shotPose } from './camera';
 import { Effects } from './effects';
 import { Tracers } from './tracers';
-import { Hud, hitKind, type ChargeHud, type ZoneMarker } from './hud/hud';
+import { Hud, blindRecovery, hitKind, type ChargeHud, type ZoneMarker } from './hud/hud';
 import { InputController } from './input';
 import { AUTO_FIRE_IDLE, BODY_RADIUS, aimAt, aimSlowdown, autoFire, autoFireRange, type AimRead, type AutoFireState } from './touch/logic';
 import { hintLine, hintState, stepHints, type HintLine, type HintNames } from './hints';
@@ -1051,7 +1051,9 @@ export class Game {
     this.#tracers.update(dt, this.#camera.camera);
     // A shot lifts the bloom a little, so the flash itself flares. Lifted further, every bright edge in the frame flared with it:
     // a sunlit handrail over the player's head flashed into a glowing beam on each shot (review 2026-11-12e).
-    this.#pipeline.bloomBoost = this.#effects.flashStrength * 0.12;
+    const blind = this.#blindness();
+    this.#pipeline.setBlind(blind);
+    this.#pipeline.bloomBoost = this.#effects.flashStrength * 0.12 + blind * 0.45;
     this.#updateHud(dt, eye, forward);
     if (render && !this.#holding) {
       const warm = this.#warmUp;
@@ -1335,7 +1337,7 @@ export class Game {
     });
   }
 
-  /** How white a flash has turned your view (0 to 1): white out through most of the first half, then clearing. */
+  /** How bright a flash has turned your view (0 to 1): overexposed white-gold burn-in with smooth exponential recovery. */
   #blindness(): number {
     const b = this.#blind;
     if (!b) return 0;
@@ -1344,9 +1346,7 @@ export class Game {
       this.#blind = null;
       return 0;
     }
-    const hold = b.duration * 0.45;
-    const clear = t < hold ? 1 : Math.pow(1 - (t - hold) / (b.duration - hold), 1.4);
-    return clear * Math.min(1, 0.55 + 0.6 * b.strength);
+    return blindRecovery(t, b.duration, b.strength);
   }
 
   /** The crates landed and the Beacons as solids, in the world drawn and in prediction's, so you walk round them as the server has you do. */
@@ -2301,10 +2301,26 @@ export class Game {
     if (w.ads < pw.ads && pw.ads === 1) this.#play('adsOut', local);
     // A fresh pull of the trigger on an empty gun falls on nothing; a trigger held as the magazine runs out is not a pull.
     if (firePressed && self.alive && before.alive && pw.ammo === 0 && pw.action === 'ready' && pw.id === w.id) this.#play('dryFire', { ...local, weapon: w.id });
-    // Weapon foley at fixed points of each action.
+    // Weapon foley at fixed points of each action, paired with tactile camera micro-roll/pitch & viewmodel settle punch.
     const sameAction = pw.action === w.action && w.actionTime >= pw.actionTime;
     const from = sameAction ? pw.actionTime : -1;
-    for (const [t, event] of foleyCues(self)) if (t > from && t <= w.actionTime) this.#play(event, { ...local, weapon: w.id });
+    for (const [t, event] of foleyCues(self)) {
+      if (t <= from || t > w.actionTime) continue;
+      this.#play(event, { ...local, weapon: w.id });
+      if (event === 'reloadMagIn' || event === 'shellInsert' || event === 'coverShut' || event === 'cylinderShut') {
+        this.#camera.handling('magIn');
+        this.#viewmodel.punch(0.14, 0.22, -0.24);
+      } else if (event === 'reloadBoltRelease' || event === 'reloadChargingHandle' || event === 'boltClose') {
+        this.#camera.handling('boltRelease');
+        this.#viewmodel.punch(-0.08, -0.16, 0.32);
+      } else if (event === 'pumpRack') {
+        this.#camera.handling('pumpRack');
+        this.#viewmodel.punch(-0.1, 0.2, 0.38);
+      } else if (event === 'weaponRaise') {
+        this.#camera.handling('draw');
+        this.#viewmodel.punch(-0.08, 0.14, -0.18);
+      }
+    }
     if (!self.alive) this.#viewmodel.root.visible = false;
   }
 
@@ -2408,7 +2424,7 @@ export class Game {
           const up = new Vector3(0, 1, 0).applyQuaternion(cam.quaternion);
           const v = this.#cur?.velocity ?? [0, 0, 0];
           // A revolver keeps its spent cases until the cylinder is emptied by hand (the reload shows them fall).
-          if (STATS.weapons[e.weapon].traits.reload !== 'cylinder') this.#effects.eject(this.#viewToWorld(this.#viewmodel.ejectionPort), [right.x, right.y, right.z], [up.x, up.y, up.z], v);
+          if (STATS.weapons[e.weapon].traits.reload !== 'cylinder') this.#effects.eject(this.#viewToWorld(this.#viewmodel.ejectionPort), [right.x, right.y, right.z], [up.x, up.y, up.z], v, e.weapon);
           const [yaw, pitch] = [Math.atan2(-e.direction[0], -e.direction[2]), Math.asin(Math.max(-1, Math.min(1, e.direction[1])))];
           this.hud.recordShot(yaw, pitch, e.index === 0 || this.#burstStart < 0);
           this.#burstStart = e.index === 0 ? this.#simTime : this.#burstStart;
@@ -2464,7 +2480,11 @@ export class Game {
           this.hud.hitMarker(kind);
           this.#rumble(hitRumble(kind));
           if (kind !== 'shielded') this.#play(e.killed ? (head ? 'headshotKill' : 'killMarker') : head ? 'headshotMarker' : 'hitMarker');
-          if (e.cause === 'melee') this.#play('meleeHit', { local: true });
+          if (e.cause === 'melee') {
+            this.#play('meleeHit', { local: true });
+            this.#camera.handling('meleeHit');
+            this.#viewmodel.punch(-0.16, -0.28, 0.5);
+          }
           this.hud.setLastHit(e.damage, e.zone, e.distance);
           if (e.victim.startsWith('dummy')) this.#damageNumber(e.victim, e.point, e.damage, e.zone === 'head', e.killed, e.distance, e.pellets, e.weapon);
           // The TTK readout times gunfire: a frag or a melee kill is not an engagement.
@@ -2477,7 +2497,7 @@ export class Game {
           const attacker = this.#playerById(e.shooter);
           if (attacker && e.shooter !== selfId && this.#cur) {
             const yaw = Math.atan2(-(attacker.position[0] - this.#cur.position[0]), -(attacker.position[2] - this.#cur.position[2]));
-            this.hud.damage(yaw);
+            this.hud.damage(yaw, e.damage);
           }
           this.#play('damageTaken', { local: true, intensity: Math.min(1, e.damage / 40) });
           this.#rumble(hurtRumble(e.damage));
@@ -2543,11 +2563,17 @@ export class Game {
         this.#play('explosion', { position: e.point });
         const self = this.#cur;
         if (self?.alive) {
-          // Close blasts shake the view.
+          // Close blasts shake the view and pulse a radial concussive vignette; very close blasts ring the ears.
           const d = Math.hypot(self.position[0] - e.point[0], self.position[1] - e.point[1], self.position[2] - e.point[2]);
           const shake = Math.max(0, 1 - d / 20);
+          const concuss = Math.max(0, 1 - d / 16);
           this.#rumble(blastRumble(d));
-          if (shake > 0) this.#camera.kick(2.5 * shake, (Math.random() - 0.5) * 3 * shake, (Math.random() - 0.5) * 4 * shake);
+          if (concuss > 0) this.hud.concussion(concuss);
+          if (shake > 0) {
+            const punch = shake * (1 + 0.45 * concuss);
+            this.#camera.kick(2.6 * punch, (Math.random() - 0.5) * 3.2 * punch, (Math.random() - 0.5) * 4.4 * punch);
+          }
+          if (d < 7) this.#sound.tinnitus(tinnitusStrength(d, Math.max(18, (1 - d / 7) * 55)));
         }
         break;
       }

@@ -114,6 +114,33 @@ const tmpScale = new Vector3();
 export const CASING_LENGTH = 0.045;
 /** The longest a case is drawn, as a share of the screen's height (40 px at 1080). */
 export const CASING_MAX_SCREEN = 40 / 1080;
+
+/** Weapon-specific ejected casing specification: Harrow 12 ejects red 12ga hulls; pistol/smg/rifle/sniper brass scales to caliber. */
+export interface CasingSpec {
+  readonly kind: 'brass' | 'hull';
+  /** Physical length (m), used for CASING_MAX_SCREEN clamping. */
+  readonly length: number;
+  /** Scale along cylinder axis (length) relative to the base mesh. */
+  readonly lengthScale: number;
+  /** Scale across cylinder radius relative to the base mesh. */
+  readonly radiusScale: number;
+}
+
+const CASING_SPECS: Readonly<Record<WeaponId, CasingSpec>> = {
+  shotgun: { kind: 'hull', length: 0.068, lengthScale: 1, radiusScale: 1 },
+  pistol: { kind: 'brass', length: 0.024, lengthScale: 0.54, radiusScale: 0.94 },
+  smg: { kind: 'brass', length: 0.024, lengthScale: 0.54, radiusScale: 0.94 },
+  m4a1: { kind: 'brass', length: CASING_LENGTH, lengthScale: 1, radiusScale: 1 },
+  burst: { kind: 'brass', length: CASING_LENGTH, lengthScale: 1, radiusScale: 1 },
+  lmg: { kind: 'brass', length: 0.052, lengthScale: 1.15, radiusScale: 1.06 },
+  revolver: { kind: 'brass', length: 0.036, lengthScale: 0.8, radiusScale: 1.05 },
+  dmr: { kind: 'brass', length: 0.06, lengthScale: 1.33, radiusScale: 1.16 },
+  sniper: { kind: 'brass', length: 0.064, lengthScale: 1.42, radiusScale: 1.22 },
+};
+
+export function casingSpec(weapon: WeaponId): CasingSpec {
+  return CASING_SPECS[weapon] ?? CASING_SPECS.m4a1;
+}
 const tmpRight = new Vector3();
 const tmpUp = new Vector3();
 const Z = new Vector3(0, 0, 1);
@@ -618,6 +645,137 @@ interface Casing {
   age: number;
   resting: boolean;
   bounces: number;
+  kind: 'brass' | 'hull';
+  length: number;
+  lengthScale: number;
+  radiusScale: number;
+}
+
+interface GroundRing {
+  p: Vector3;
+  age: number;
+  life: number;
+  startSize: number;
+  endSize: number;
+  alpha: number;
+  rot: number;
+  seed: number;
+  sun: number;
+  color: Color;
+}
+
+/**
+ * Horizontal ground-plane expanding dust shockwave ring for frag blasts:
+ * laid flat just above the ground surface with turbulent billowing dust edges.
+ */
+class GroundRingLayer {
+  readonly mesh: InstancedMesh;
+  readonly #data: InstancedBufferAttribute;
+  readonly #color: InstancedBufferAttribute;
+  readonly #seed: InstancedBufferAttribute;
+  readonly #rings: GroundRing[] = [];
+  readonly #max: number;
+
+  constructor(capacity: number) {
+    this.#max = capacity;
+    const geometry = new PlaneGeometry(1, 1);
+    geometry.rotateX(-Math.PI / 2);
+    this.#data = new InstancedBufferAttribute(new Float32Array(capacity * 4), 4);
+    this.#color = new InstancedBufferAttribute(new Float32Array(capacity * 3), 3);
+    this.#seed = new InstancedBufferAttribute(new Float32Array(capacity), 1);
+    for (const a of [this.#data, this.#color, this.#seed]) a.setUsage(DynamicDrawUsage);
+    geometry.setAttribute('pData', this.#data);
+    geometry.setAttribute('pColor', this.#color);
+    geometry.setAttribute('pSeed', this.#seed);
+
+    const material = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: DoubleSide, blending: NormalBlending });
+    const data = attribute<'vec4'>('pData', 'vec4');
+    const tint = attribute<'vec3'>('pColor', 'vec3') as unknown as N3;
+    const seed = attribute<'float'>('pSeed', 'float');
+    const alpha = data.x;
+    const age = data.z;
+    const sun = data.w;
+    const p = uv().sub(0.5).mul(2);
+    const r = p.length();
+    const billow = (cloudAt(uv().mul(0.32).add(vec2(seed, seed.mul(5.17))) as never) as unknown as { b: N }).b;
+    const bandWidth = float(0.28).sub(age.mul(0.14));
+    const ringDist = abs(r.sub(float(0.86).sub(bandWidth.mul(0.5)))).div(max(bandWidth, float(0.05)));
+    const crest = clamp(float(1).sub(ringDist).add(billow.sub(0.5).mul(0.55)), 0, 1);
+    const body = smoothstep(float(0.08), float(0.72), crest).mul(step(r, float(1)));
+    const ambient = horizonColor.add(skyZenith).mul(0.5).mul(sun.mul(0.35).add(0.65));
+    const lit = tint.mul(ambient.add(sunColor.mul(sun).mul(0.55))) as N3;
+    material.colorNode = haze(lit) as never;
+    material.opacityNode = body.mul(alpha);
+
+    this.mesh = new InstancedMesh(geometry, material, capacity);
+    this.mesh.name = 'blast-ground-rings';
+    this.mesh.instanceMatrix.setUsage(DynamicDrawUsage);
+    this.mesh.count = 0;
+    this.mesh.visible = false;
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 2;
+  }
+
+  emit(ring: Omit<GroundRing, 'age' | 'rot' | 'seed'>): void {
+    if (this.#rings.length >= this.#max) this.#rings.shift();
+    this.#rings.push({ ...ring, age: 0, rot: Math.random() * Math.PI * 2, seed: Math.random() });
+  }
+
+  update(dt: number): void {
+    const list = this.#rings;
+    if (list.length === 0) {
+      this.mesh.count = 0;
+      this.mesh.visible = false;
+      return;
+    }
+    for (let i = list.length - 1; i >= 0; i--) {
+      const r = list[i]!;
+      r.age += dt;
+      if (r.age >= r.life) list.splice(i, 1);
+    }
+    for (let i = 0; i < list.length; i++) {
+      const r = list[i]!;
+      const t = Math.min(1, r.age / r.life);
+      // Fast initial shockwave expansion that decelerates into a rolling dust ring.
+      const expand = 1 - Math.pow(1 - t, 2.4);
+      const size = r.startSize + (r.endSize - r.startSize) * expand;
+      tmp.position.copy(r.p);
+      tmp.quaternion.setFromAxisAngle(new Vector3(0, 1, 0), r.rot);
+      tmp.scale.set(size, 1, size);
+      tmp.updateMatrix();
+      this.mesh.setMatrixAt(i, tmp.matrix);
+      const fade = Math.min(1, t * 14) * Math.pow(1 - t, 1.5);
+      this.#data.setXYZW(i, r.alpha * fade, r.rot, t, r.sun);
+      this.#color.setXYZ(i, r.color.r, r.color.g, r.color.b);
+      this.#seed.setX(i, r.seed);
+    }
+    this.mesh.count = list.length;
+    this.mesh.visible = list.length > 0;
+    this.mesh.instanceMatrix.needsUpdate = true;
+    this.#data.needsUpdate = true;
+    this.#color.needsUpdate = true;
+    this.#seed.needsUpdate = true;
+  }
+
+  dispose(): void {
+    this.mesh.geometry.dispose();
+    (this.mesh.material as MeshBasicNodeMaterial).dispose();
+  }
+}
+
+/** Red 12-gauge shotgun hull material: crimson ribbed plastic body (upper 74%) with bright brass base/rim (lower 26%). */
+function shotgunHullMaterial(): MeshStandardNodeMaterial {
+  const m = new MeshStandardNodeMaterial();
+  const isBrass = step(uv().y, float(0.26));
+  const rib = sin(uv().x.mul(Math.PI * 24)).mul(0.06).add(0.96);
+  const crimson = vec3(0.68, 0.055, 0.05).mul(rib);
+  const brass = vec3(0.84, 0.67, 0.28);
+  m.colorNode = mix(crimson, brass, isBrass);
+  m.metalnessNode = mix(float(0.06), float(0.84), isBrass);
+  m.roughnessNode = mix(float(0.42), float(0.28), isBrass);
+  // Subtle warm emissive floor so ejected red hulls stay legible in shadow just like brass casings.
+  m.emissiveNode = mix(vec3(0.18, 0.018, 0.015), vec3(0.24, 0.17, 0.05), isBrass);
+  return m;
 }
 
 const HOLE_TINT: Readonly<Record<Material, number>> = {
@@ -716,6 +874,7 @@ export class Effects {
   readonly #blood = new ParticleLayer(60, 'puff');
   readonly #flames = new ParticleLayer(40, 'flame');
   readonly #rings = new ParticleLayer(6, 'ring');
+  readonly #groundRings = new GroundRingLayer(6);
   /** The smoke tacticals' clouds (ticket 20): drawn in full whatever the particle share, since they decide who sees whom. */
   readonly #cloud = new ParticleLayer(CLOUD_PUFFS * 12, 'puff', { essential: true, steady: true });
   /** Each standing cloud's puffs owed (emitted as they reach one), by canister id. */
@@ -732,6 +891,7 @@ export class Effects {
   readonly #holes: DecalLayer;
   readonly #splats: DecalLayer;
   readonly #casingMesh: InstancedMesh;
+  readonly #hullMesh: InstancedMesh;
   readonly #casings: Casing[] = [];
   /** Flashes on show, by age (s); a new one is -1 until the frame that first draws it, so a slow frame can't hide it unseen. */
   readonly #flashes: { mesh: Mesh; age: number }[] = [];
@@ -776,10 +936,18 @@ export class Effects {
     this.#casingMesh.count = 0;
     this.#casingMesh.frustumCulled = false;
     this.#casingMesh.castShadow = true;
+    // Red 12-gauge shotgun hull (2.75" = 0.068 m long, ~18.5 mm diameter) with crimson ribbed body + brass base.
+    const hullGeometry = new CylinderGeometry(0.0102, 0.0105, 0.068, 10);
+    hullGeometry.rotateZ(Math.PI / 2);
+    this.#hullMesh = new InstancedMesh(hullGeometry, shotgunHullMaterial(), 32);
+    this.#hullMesh.name = 'shotgun-hulls';
+    this.#hullMesh.count = 0;
+    this.#hullMesh.frustumCulled = false;
+    this.#hullMesh.castShadow = true;
     this.#flashMaterial = flashMaterial();
     this.#ownFlashMaterial = flashMaterial(true);
     this.#root.add(this.#blastLight);
-    this.#root.add(...this.#layers().map((l) => l.mesh), this.#holes.mesh, this.#splats.mesh, this.#casingMesh);
+    this.#root.add(...this.#layers().map((l) => l.mesh), this.#groundRings.mesh, this.#holes.mesh, this.#splats.mesh, this.#casingMesh, this.#hullMesh);
     scene.add(this.#root);
   }
 
@@ -930,18 +1098,24 @@ export class Effects {
     }
   }
 
-  /** A casing ejected from `position` (world) with the shooter's right and up vectors. */
-  eject(position: Vec3, right: Vec3, up: Vec3, carry: Vec3): void {
-    if (this.#casings.length >= 80) this.#casings.shift();
-    const s = 1.6 + Math.random() * 0.8;
+  /** A casing ejected from `position` (world) with the shooter's right and up vectors, sized/styled for `weapon`. */
+  eject(position: Vec3, right: Vec3, up: Vec3, carry: Vec3, weapon: WeaponId = 'm4a1'): void {
+    const spec = casingSpec(weapon);
+    if (this.#casings.length >= 100) this.#casings.shift();
+    const s = (spec.kind === 'hull' ? 1.4 : 1.6) + Math.random() * 0.8;
+    const lift = spec.kind === 'hull' ? 1.15 : 1.4;
     this.#casings.push({
       p: new Vector3(position[0], position[1], position[2]),
-      v: new Vector3(right[0] * s + up[0] * 1.4 + carry[0], right[1] * s + up[1] * 1.4 + carry[1], right[2] * s + up[2] * 1.4 + carry[2]),
+      v: new Vector3(right[0] * s + up[0] * lift + carry[0], right[1] * s + up[1] * lift + carry[1], right[2] * s + up[2] * lift + carry[2]),
       q: new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), Math.random() * Math.PI),
-      spin: new Vector3((Math.random() - 0.5) * 30, (Math.random() - 0.5) * 30, (Math.random() - 0.5) * 30),
+      spin: new Vector3((Math.random() - 0.5) * 28, (Math.random() - 0.5) * 28, (Math.random() - 0.5) * 28),
       age: 0,
       resting: false,
       bounces: 0,
+      kind: spec.kind,
+      length: spec.length,
+      lengthScale: spec.lengthScale,
+      radiusScale: spec.radiusScale,
     });
   }
 
@@ -1063,10 +1237,30 @@ export class Effects {
     for (let i = 0; i < 40; i++) {
       this.#sparks.emit({ p: p.clone(), v: dir().multiplyScalar(8 + Math.random() * 16), life: 0.2 + Math.random() * 0.4, size: 0.02 + Math.random() * 0.015, gravity: 9, drag: 1.5, color: new Color(1, 0.7 + Math.random() * 0.25, 0.35) });
     }
-    // Embers: slower, and they outlive the fireball.
-    for (let i = 0; i < 14; i++) {
-      this.#sparks.emit({ p: p.clone(), v: dir().multiplyScalar(2.5 + Math.random() * 4).add(new Vector3(0, 3, 0)), life: 0.8 + Math.random() * 0.8, size: 0.016, gravity: 5, drag: 1.1, color: new Color(1, 0.45 + Math.random() * 0.2, 0.12) });
+    // Embers: longer-lived hot orange-gold sparks drifting up through the smoke column well after the fireball clears.
+    for (let i = 0; i < 26; i++) {
+      this.#sparks.emit({
+        p: p.clone().add(dir().multiplyScalar(0.35)),
+        v: dir().multiplyScalar(2.2 + Math.random() * 4.5).add(new Vector3(0, 2.4 + Math.random() * 2.2, 0)),
+        life: 1.4 + Math.random() * 1.4,
+        size: 0.015 + Math.random() * 0.01,
+        gravity: 2.4,
+        drag: 1.35,
+        color: new Color(1, 0.42 + Math.random() * 0.28, 0.1 + Math.random() * 0.08),
+      });
     }
+    // Ground-plane expanding dust shockwave ring radiating out along the terrain/floor.
+    const ground = raycastWorld(this.#world, [point[0], point[1] + 0.3, point[2]], [point[0], point[1] - 1, point[2]]);
+    const ringY = ground ? ground.point[1] + 0.08 : point[1] + 0.08;
+    this.#groundRings.emit({
+      p: new Vector3(point[0], ringY, point[2]),
+      life: 0.65,
+      startSize: 0.9,
+      endSize: 11.5,
+      alpha: 0.68,
+      sun,
+      color: new Color(0xb8a890),
+    });
     // Dust driven out along the ground.
     for (let i = 0; i < 14; i++) {
       const a = (i / 14) * Math.PI * 2 + Math.random() * 0.4;
@@ -1103,7 +1297,6 @@ export class Effects {
     for (let i = 0; i < 30; i++) {
       this.#chips.emit({ p: p.clone(), v: dir().multiplyScalar(3 + Math.random() * 6).add(new Vector3(0, 2.5, 0)), life: 0.9 + Math.random() * 0.7, size: 0.02 + Math.random() * 0.03, spin: (Math.random() - 0.5) * 20, gravity: 9.8, drag: 0.4, sun, color: new Color(0x4a4238) });
     }
-    const ground = raycastWorld(this.#world, [point[0], point[1] + 0.3, point[2]], [point[0], point[1] - 1, point[2]]);
     if (ground) this.#splats.add(ground.point, ground.normal, 1.8 + Math.random() * 0.5, new Color(0.06, 0.055, 0.05));
   }
 
@@ -1338,6 +1531,7 @@ export class Effects {
       }
     }
     for (const layer of this.#layers()) layer.update(dt, camera);
+    this.#groundRings.update(dt);
     this.#updateCasings(dt, camera);
     this.#updateFalling(dt);
   }
@@ -1389,6 +1583,7 @@ export class Effects {
     const list = this.#casings;
     if (list.length === 0) {
       this.#casingMesh.count = 0;
+      this.#hullMesh.count = 0;
       return;
     }
     const m = new Matrix4();
@@ -1409,7 +1604,7 @@ export class Effects {
         const into = c.v.dot(n);
         const speed = Math.abs(into);
         c.v.addScaledVector(n, -into * 1.4).multiplyScalar(0.55);
-        c.p.set(hit.point[0], hit.point[1], hit.point[2]).addScaledVector(n, 0.005);
+        c.p.set(hit.point[0], hit.point[1], hit.point[2]).addScaledVector(n, c.kind === 'hull' ? 0.01 : 0.005);
         c.spin.multiplyScalar(0.5);
         c.bounces += 1;
         if (speed > 0.6) this.onCasingBounce?.([c.p.x, c.p.y, c.p.z], hit.material, Math.min(1, speed / 4));
@@ -1418,7 +1613,7 @@ export class Effects {
           // Lie flat on the surface.
           const yaw = Math.random() * Math.PI * 2;
           c.q.setFromAxisAngle(new Vector3(0, 1, 0), yaw);
-          c.p.y += 0.0048;
+          c.p.y += c.kind === 'hull' ? 0.0102 : 0.0048;
         }
       } else {
         c.p.set(b[0], b[1], b[2]);
@@ -1431,17 +1626,26 @@ export class Effects {
     const halfTan = camera instanceof PerspectiveCamera ? Math.tan((camera.fov * Math.PI) / 360) / camera.zoom : 0.6;
     camera.getWorldPosition(tmpEye);
     camera.getWorldDirection(tmpLook);
-    list.forEach((c, i) => {
+    let brassCount = 0;
+    let hullCount = 0;
+    for (const c of list) {
       // Off the screen's centre a case is drawn bigger than its distance says (by distance / depth², the most it
       // stretches across the line of sight there), and a case to the side of or behind the eye is not drawn at all.
       const d = c.p.distanceTo(tmpEye);
       const depth = Math.max(1e-3, tmpV.subVectors(c.p, tmpEye).dot(tmpLook));
-      const fit = (CASING_MAX_SCREEN * 2 * halfTan * ((depth * depth) / Math.max(d, depth))) / CASING_LENGTH;
-      m.compose(c.p, c.q, tmpScale.setScalar(Math.min(1, fit)));
-      this.#casingMesh.setMatrixAt(i, m);
-    });
-    this.#casingMesh.count = list.length;
+      const fit = Math.min(1, (CASING_MAX_SCREEN * 2 * halfTan * ((depth * depth) / Math.max(d, depth))) / c.length);
+      tmpScale.set(c.lengthScale * fit, c.radiusScale * fit, c.radiusScale * fit);
+      m.compose(c.p, c.q, tmpScale);
+      if (c.kind === 'hull') {
+        if (hullCount < 32) this.#hullMesh.setMatrixAt(hullCount++, m);
+      } else {
+        if (brassCount < 80) this.#casingMesh.setMatrixAt(brassCount++, m);
+      }
+    }
+    this.#casingMesh.count = brassCount;
     this.#casingMesh.instanceMatrix.needsUpdate = true;
+    this.#hullMesh.count = hullCount;
+    this.#hullMesh.instanceMatrix.needsUpdate = true;
   }
 
   /**
@@ -1450,7 +1654,7 @@ export class Effects {
    * them. Returns what puts them back.
    */
   showSamples(): () => void {
-    const meshes = [...this.#layers().map((l) => l.mesh), this.#holes.mesh, this.#splats.mesh, this.#casingMesh];
+    const meshes = [...this.#layers().map((l) => l.mesh), this.#groundRings.mesh, this.#holes.mesh, this.#splats.mesh, this.#casingMesh, this.#hullMesh];
     const before = meshes.map((m) => [m.count, m.visible] as const);
     const unseen = new Matrix4().makeScale(0, 0, 0);
     for (const m of meshes) {
@@ -1470,6 +1674,11 @@ export class Effects {
   dispose(): void {
     this.#root.removeFromParent();
     for (const layer of this.#layers()) layer.dispose();
+    this.#groundRings.dispose();
+    this.#casingMesh.geometry.dispose();
+    (this.#casingMesh.material as MeshStandardNodeMaterial).dispose();
+    this.#hullMesh.geometry.dispose();
+    (this.#hullMesh.material as MeshStandardNodeMaterial).dispose();
     // The glow is shared by every puff material: a flash still lit when a match ends mustn't light the next one's smoke.
     shotGlow.value.w = 0;
   }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MATERIALS } from '@duty-shooter/fps-core';
-import { birdsVoice, couplingsVoice, creakVoice, hornVoice, humVoice, radioVoice, windVoice } from '../src/audio/ambience';
+import { alpineWindVoice, birdsVoice, couplingsVoice, creakVoice, harborGullsVoice, hornVoice, humVoice, jungleCanopyVoice, radioVoice, windVoice } from '../src/audio/ambience';
 import { footstepVoice } from '../src/audio/foley';
 import { gunshotVoice } from '../src/audio/gunshot';
 import { impactVoice } from '../src/audio/impacts';
@@ -40,6 +40,10 @@ describe('ambient loudness', () => {
     horn: loudest(() => hear(hornVoice(), 'ambientHorn', { position: [400, 0, 0] }, 400)),
     couplings: loudest(() => hear(couplingsVoice(), 'ambientCouplings', { position: [12, 0, 0] }, 12)),
     hum: loudest(() => hear(humVoice(), 'ambientHum', { position: [1.2, 0, 0] }, 1.2)),
+    // Zero Island biome-distinct stereo beds.
+    alpine: loudest(() => hear(alpineWindVoice(), 'ambientAlpine', { position: [20, 0, 0], intensity: 1 }, 20)),
+    jungle: loudest(() => hear(jungleCanopyVoice(), 'ambientJungle', { position: [20, 0, 0], intensity: 1 }, 20)),
+    harbor: loudest(() => hear(harborGullsVoice(), 'ambientHarbor', { position: [15, 0, 0] }, 15)),
   };
 
   it('is recorded', () => {

@@ -245,9 +245,9 @@ export const flashBangVoice = (): Voice & VoiceExtras =>
     duration: FLASH_SECONDS,
   });
 
-const BLAST_SECONDS = 2.6;
+const BLAST_SECONDS = 3.0;
 
-/** A frag going off: a hard crack, a chest-thumping boom, fragments and dirt falling, the echo rolling off. */
+/** A frag going off: a hard crack, 38-55 Hz sub-bass pressure drop, chest-thumping boom, rolling shrapnel/debris tail, and echo. */
 export const explosionVoice = (): Voice & VoiceExtras =>
   synthVoice({
     id: 'explosion',
@@ -256,19 +256,30 @@ export const explosionVoice = (): Voice & VoiceExtras =>
     key: () => 'explosion',
     render(_key, rng, sr) {
       const out = buffer(sr, BLAST_SECONDS);
-      noiseBurst(out, sr, rng, { at: 0, attack: 0.0001, tau: 0.004, gain: 1.4, mode: 'highpass', freq: 1200, length: 0.03 });
-      noiseBurst(out, sr, rng, { at: 0, attack: 0.0005, tau: 0.06, gain: 1.6, mode: 'bandpass', freq: rng.range(300, 450), q: 0.7, length: 0.5 });
-      thump(out, sr, { at: 0.001, f0: rng.range(80, 95), f1: 32, glideTau: 0.06, attack: 0.002, tau: 0.22, gain: 1.4 });
-      noiseBurst(out, sr, rng, { at: 0.002, attack: 0.004, tau: 0.35, gain: 0.9, mode: 'lowpass', freq: 260, steep: true, length: 1.6 });
-      // Fragments and grit pattering down.
+      // Initial supersonic crack and midrange blast punch.
+      noiseBurst(out, sr, rng, { at: 0, attack: 0.0001, tau: 0.004, gain: 1.45, mode: 'highpass', freq: 1250, length: 0.03 });
+      noiseBurst(out, sr, rng, { at: 0, attack: 0.0005, tau: 0.065, gain: 1.65, mode: 'bandpass', freq: rng.range(290, 440), q: 0.7, length: 0.55 });
+      // Deep 38-55 Hz sub-bass pressure drop for visceral chest concussion.
+      thump(out, sr, { at: 0.002, f0: rng.range(52, 55), f1: rng.range(38, 41), glideTau: 0.14, attack: 0.003, tau: 0.36, gain: 1.55 });
+      // Upper-bass body punch bridging sub-bass to mid crack.
+      thump(out, sr, { at: 0.001, f0: rng.range(84, 98), f1: 42, glideTau: 0.065, attack: 0.002, tau: 0.22, gain: 1.35 });
+      noiseBurst(out, sr, rng, { at: 0.002, attack: 0.004, tau: 0.38, gain: 0.92, mode: 'lowpass', freq: 240, steep: true, length: 1.8 });
+      // Rolling shrapnel zings & metallic fragment pings scattering outward (0.12 - 0.95 s).
+      for (let i = 0; i < 8; i++) {
+        const at = rng.range(0.11, 0.85);
+        const f = rng.range(2400, 5600);
+        modes(out, sr, at, [f, f * 1.52, f * 2.3], [1, 0.45, 0.2], [0.025, 0.014, 0.008], rng.range(0.08, 0.18));
+      }
+      // Dirt, gravel and debris pattering down over a rolling tail.
       const grit = white(sr, BLAST_SECONDS, rng);
-      lp(grit, sr, 4500);
-      shape(grit, sr, (t) => (t < 0.15 ? 0 : Math.exp(-(t - 0.15) / 0.5) * 0.18 * (0.5 + 0.5 * Math.sin(t * 90 + rng.next() * 6))));
+      lp(grit, sr, 4800);
+      hp(grit, sr, 500);
+      shape(grit, sr, (t) => (t < 0.14 ? 0 : Math.exp(-(t - 0.14) / 0.68) * 0.22 * (0.45 + 0.55 * Math.sin(t * 78 + Math.sin(t * 19) * 3))));
       for (let i = 0; i < out.length; i++) out[i] = (out[i] ?? 0) + (grit[i] ?? 0);
-      // The echo off the surroundings.
-      noiseBurst(out, sr, rng, { at: rng.range(0.25, 0.4), attack: 0.03, tau: 0.5, gain: 0.35, mode: 'lowpass', freq: 500, length: 1.8 });
-      saturate(out, 1.6);
-      return [finish(out, sr, 0.6, 25)];
+      // The echo rolling off the surroundings.
+      noiseBurst(out, sr, rng, { at: rng.range(0.24, 0.38), attack: 0.03, tau: 0.58, gain: 0.38, mode: 'lowpass', freq: 480, length: 2.1 });
+      saturate(out, 1.55);
+      return [finish(out, sr, 0.62, 22)];
     },
     gain: (p) => (p.local === true || p.position === undefined ? 0.9 : 1),
     rateJitter: 0.04,

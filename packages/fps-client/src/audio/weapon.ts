@@ -275,13 +275,16 @@ export const magInVoice = (): Voice & VoiceExtras =>
       m4a1: {
         seconds: 0.35,
         draw(dst, sr, rng) {
+          cloth(dst, sr, rng, 0, 0.14, 0.22, 920);
           scrape(dst, sr, rng, 0, 0.065, 0.4, 1300, 1700);
-          // Solid insert clack.
+          // Solid insert clack + low-end palm-thump & sling settle.
           const t = rng.range(0.065, 0.075);
           clack(dst, sr, rng, t, { noiseFreq: 1500, base: rng.range(850, 950), gain: 1, tau: 0.025, body: 260 });
           thud(dst, sr, rng, t, { freq: 300, gain: 0.45, tau: 0.008 });
+          thump(dst, sr, { at: t, f0: 120, f1: 70, glideTau: 0.016, attack: 0.001, tau: 0.036, gain: 0.56 });
           // Mag catch engaging.
           clack(dst, sr, rng, t + rng.range(0.022, 0.03), { noiseFreq: 4200, base: rng.range(3000, 3400), gain: 0.55, tau: 0.006 });
+          cloth(dst, sr, rng, t + 0.04, 0.18, 0.2, 860);
         },
       },
       smg: {
@@ -289,9 +292,11 @@ export const magInVoice = (): Voice & VoiceExtras =>
         level: 0.9,
         draw(dst, sr, rng) {
           // The stick runs a long way up the grip before it meets the catch: more slide, a lighter stop.
+          cloth(dst, sr, rng, 0, 0.12, 0.2, 1100);
           scrape(dst, sr, rng, 0, 0.11, 0.55, 1700, 2600);
           const t = rng.range(0.11, 0.12);
           clack(dst, sr, rng, t, { noiseFreq: 2300, base: rng.range(1350, 1550), gain: 1, tau: 0.014, body: 340 });
+          thump(dst, sr, { at: t, f0: 145, f1: 92, glideTau: 0.012, attack: 0.001, tau: 0.024, gain: 0.35 });
           clack(dst, sr, rng, t + rng.range(0.014, 0.02), { noiseFreq: 3600, base: rng.range(2500, 2900), gain: 0.5, tau: 0.006 });
         },
       },
@@ -299,10 +304,11 @@ export const magInVoice = (): Voice & VoiceExtras =>
         seconds: 0.24,
         level: 0.8,
         draw(dst, sr, rng) {
-          // Into the grip and slapped home with the heel of the hand: a small, quick stop with the palm under it.
+          // Into the grip and slapped home with the heel of the hand: a small, crisp stop with a light palm tap under it.
           scrape(dst, sr, rng, 0, 0.04, 0.35, 2000, 2700);
           const t = rng.range(0.04, 0.048);
           thud(dst, sr, rng, t, { freq: 640, gain: 0.4, tau: 0.006 });
+          thump(dst, sr, { at: t, f0: 250, f1: 175, glideTau: 0.008, attack: 0.0006, tau: 0.012, gain: 0.22 });
           clack(dst, sr, rng, t + 0.002, { noiseFreq: 2800, base: rng.range(1750, 1950), gain: 0.9, tau: 0.01 });
           clink(dst, sr, rng, t + rng.range(0.01, 0.014), rng.range(3800, 4300), 0.35, 0.004);
         },
@@ -312,12 +318,15 @@ export const magInVoice = (): Voice & VoiceExtras =>
         level: 1.1,
         draw(dst, sr, rng) {
           // Front lug hooked in first, then the box rocked back until the lever takes it: two stops, the second the heavy one.
+          cloth(dst, sr, rng, 0, 0.18, 0.24, 520);
           clack(dst, sr, rng, 0, { noiseFreq: 1900, base: rng.range(1150, 1300), gain: 0.5, tau: 0.014 });
           scrape(dst, sr, rng, 0.015, 0.08, 0.3, 800, 1100);
           const t = rng.range(0.1, 0.115);
           clack(dst, sr, rng, t, { noiseFreq: 1100, base: rng.range(620, 700), gain: 1, tau: 0.035, body: 190 });
           thud(dst, sr, rng, t, { freq: 220, gain: 0.55, tau: 0.012 });
+          thump(dst, sr, { at: t, f0: 102, f1: 58, glideTau: 0.022, attack: 0.0012, tau: 0.045, gain: 0.68 });
           clack(dst, sr, rng, t + rng.range(0.03, 0.04), { noiseFreq: 2600, base: rng.range(1700, 1900), gain: 0.45, tau: 0.009 });
+          cloth(dst, sr, rng, t + 0.05, 0.22, 0.2, 480);
         },
       },
       lmg: {
@@ -370,16 +379,19 @@ export const boltReleaseVoice = (): Voice & VoiceExtras =>
       m4a1: {
         seconds: 0.38,
         draw(dst, sr, rng) {
-          // Thumb on the bolt catch, then the carrier slamming home under spring load.
+          // Palm slap on the bolt catch, then the carrier slamming home under spring load with low-end receiver weight & sling settle.
+          thump(dst, sr, { at: 0, f0: 140, f1: 88, glideTau: 0.012, attack: 0.0008, tau: 0.022, gain: 0.42 });
           clink(dst, sr, rng, 0, rng.range(2900, 3300), 0.35, 0.004);
           const t = rng.range(0.011, 0.015);
           noiseBurst(dst, sr, rng, { at: t, attack: 0.0001, tau: 0.0025, gain: 1.2, mode: 'bandpass', freq: rng.range(2000, 2400), q: 0.8, length: 0.03 });
           const b = rng.range(1050, 1200);
           modes(dst, sr, t, [b, b * 1.47, b * 2.09, b * 2.56, b * 3.3, b * 4.2], [1, 0.7, 0.5, 0.35, 0.25, 0.15], [0.04, 0.03, 0.02, 0.014, 0.01, 0.008], 0.55);
           thump(dst, sr, { at: t, f0: 280, f1: 235, glideTau: 0.01, attack: 0.0003, tau: 0.015, gain: 0.5 });
-          // Buffer spring ring-out.
+          thump(dst, sr, { at: t + 0.002, f0: 118, f1: 68, glideTau: 0.018, attack: 0.001, tau: 0.03, gain: 0.48 });
+          // Buffer spring ring-out + subtle cloth/sling settle.
           const spring = rng.range(650, 720);
           thump(dst, sr, { at: t, f0: spring, f1: spring, glideTau: 1, attack: 0.004, tau: 0.06, gain: 0.12, vibrato: { rate: 28, depth: 0.02 } });
+          cloth(dst, sr, rng, t + 0.02, 0.2, 0.22, 1100);
         },
       },
       pistol: {

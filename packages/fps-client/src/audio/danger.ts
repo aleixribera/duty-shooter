@@ -77,15 +77,15 @@ export class Heartbeat {
 
 /** A close blast's ringing ears: how long the tone lasts, and how the world sits under it. */
 export const TINNITUS = {
-  seconds: 1.6,
+  seconds: 1.8,
   /** The tone (Hz) and a quieter partner just off it, so it beats like the real thing. */
   tones: [4150, 6230] as const,
-  /** The tone's peak gain at full strength. */
-  gain: 0.04,
+  /** The tone's peak gain at full strength (crisp 0.09-0.12 range, well below clipping). */
+  gain: 0.105,
   /** The world's gain and cutoff (Hz) the moment after the blast, and the time constant (s) they come back with. */
-  worldGain: 0.22,
-  worldCutoff: 450,
-  recover: 0.55,
+  worldGain: 0.2,
+  worldCutoff: 420,
+  recover: 0.58,
 } as const;
 
 /**

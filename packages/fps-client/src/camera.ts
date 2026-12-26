@@ -24,6 +24,22 @@ export function nearMissFlinch(intensity: number, side: number): { readonly pitc
   const dir = side >= 0 ? 1 : -1;
   return { pitch: 0.18 * k, yaw: 0.12 * k * dir, roll: 0.45 * k * dir };
 }
+
+/** Mechanical handling cues that trigger subtle visual camera micro-roll/pitch impulses (explicitly never on kill). */
+export type HandlingCue = 'magIn' | 'boltRelease' | 'pumpRack' | 'meleeHit' | 'draw';
+
+const HANDLING_IMPULSE: Readonly<Record<HandlingCue, { readonly pitch: number; readonly yaw: number; readonly roll: number }>> = {
+  magIn: { pitch: 0.32, yaw: -0.06, roll: -0.45 },
+  boltRelease: { pitch: -0.26, yaw: 0.08, roll: 0.55 },
+  pumpRack: { pitch: 0.36, yaw: 0.1, roll: 0.65 },
+  meleeHit: { pitch: -0.55, yaw: -0.4, roll: 1.15 },
+  draw: { pitch: -0.18, yaw: 0.04, roll: -0.28 },
+};
+
+/** Subtle micro-camera-roll/pitch impulse (degrees) for weapon mechanical actions (purely visual; zero aim impairment). */
+export function handlingImpulse(cue: HandlingCue): { readonly pitch: number; readonly yaw: number; readonly roll: number } {
+  return HANDLING_IMPULSE[cue];
+}
 /** Downed, the view lies this far over (degrees), head on the ground. */
 const DOWNED_ROLL = 12;
 /** A strafe leans the view into it by this much (degrees) at `FULL_STRAFE` m/s and past it. */
@@ -131,6 +147,16 @@ export class FirstPersonCamera {
     const f = nearMissFlinch(intensity, side);
     if (f.pitch === 0 && f.yaw === 0 && f.roll === 0) return;
     this.kick(f.pitch, f.yaw, f.roll);
+  }
+
+  /** Subtle visual camera micro-roll/pitch impulse on mag-seat, bolt-release, pump-rack, draw, or melee impact (scaled by cameraMotion; zero aim impairment). */
+  handling(cue: HandlingCue): void {
+    if (this.#motion <= 0) return;
+    const h = handlingImpulse(cue);
+    const by = DEG * 30 * this.#motion;
+    this.#shakePitch.velocity += h.pitch * by;
+    this.#shakeYaw.velocity += h.yaw * by;
+    this.#shakeRoll.velocity += h.roll * by;
   }
 
   update(frame: CameraFrame, settings: Settings): { position: Vec3; yaw: number; pitch: number } {

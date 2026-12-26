@@ -18,15 +18,22 @@
  * the wrist is toward +Z, thumb at -X (right hand) / +X (left hand).
  */
 import {
+  BoxGeometry,
   BufferAttribute,
   Bone,
+  CylinderGeometry,
   Group,
   Matrix4,
+  Mesh,
+  MeshStandardMaterial,
+  MeshStandardNodeMaterial,
   Quaternion,
   Skeleton,
   SkinnedMesh,
+  TorusGeometry,
   Vector3,
 } from 'three/webgpu';
+import { clamp, float, fract, mx_noise_float, sin, smoothstep, texture as textureNode, uv } from 'three/tsl';
 import type { BufferGeometry, Material, Object3D, Texture } from 'three/webgpu';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -239,6 +246,139 @@ interface ArmPart {
 }
 
 /**
+ * Upgrades the combat-shirt sleeve material with subtle ripstop fabric weave,
+ * tonal breakup, and matte roughness variation so the forearm never reads as
+ * a featureless green tube.
+ */
+function upgradeSleeveMaterial(material: Material): Material {
+  if (!(material instanceof MeshStandardMaterial)) return material;
+  const name = material.name.toLowerCase();
+  if (!name.includes('sleeve') && !name.includes('arm') && !name.includes('cloth')) return material;
+  const m = new MeshStandardNodeMaterial();
+  m.name = material.name;
+  m.map = material.map;
+  m.normalMap = material.normalMap;
+  m.normalScale.copy(material.normalScale);
+  m.roughnessMap = material.roughnessMap;
+  m.metalnessMap = material.metalnessMap;
+  m.aoMap = material.aoMap;
+  m.color.copy(material.color);
+  m.roughness = material.roughness;
+  m.metalness = material.metalness;
+  const u = uv();
+  // Crisp ripstop grid + fine diagonal twill + macro combat-shirt tonal breakup (invariant under skinning).
+  const gx = smoothstep(float(0.76), float(0.95), fract(u.x.mul(68)));
+  const gy = smoothstep(float(0.76), float(0.95), fract(u.y.mul(68)));
+  const ripstop = gx.add(gy).mul(0.5);
+  const twill = sin(u.x.mul(360).add(u.y.mul(360))).mul(0.5).add(0.5);
+  const macro = mx_noise_float(u.mul(10)).mul(0.5).add(0.5);
+  const shade = float(0.84).add(macro.mul(0.24)).add(twill.mul(0.08)).sub(ripstop.mul(0.11));
+  if (material.map) {
+    m.colorNode = textureNode(material.map).rgb.mul(shade);
+  }
+  const baseRough = material.roughnessMap ? textureNode(material.roughnessMap).g.mul(material.roughness) : float(material.roughness);
+  m.roughnessNode = clamp(baseRough.add(ripstop.mul(0.1)).add(macro.sub(0.5).mul(0.14)).add(float(0.02)), float(0.58), float(0.98));
+  material.dispose();
+  return m;
+}
+
+/**
+ * Tactical field wrist-watch & snug nylon strap mounted on the left forearm wrist bone:
+ * matte charcoal strap hugging the wrist + brushed-steel bezel + dark recessed dial
+ * worn operator-style on the inside/top of the left wrist so it catches the eye on the forend.
+ */
+function buildWristWatch(): { readonly root: Group; dispose(): void } {
+  const root = new Group();
+  root.name = 'tacticalWatch';
+  // Seated snugly just behind the glove wrist cuff on the left twist2 bone (+Z is toward elbow).
+  // Note: twist2 already has scale(1.08, 1.06, 1), so radii here are in unscaled wrist metres (~0.0265 m).
+  root.position.set(0, 0, 0.032);
+
+  const strapMat = new MeshStandardMaterial({ color: 0x1a1c1f, roughness: 0.92, metalness: 0.04 });
+  const bezelMat = new MeshStandardMaterial({ color: 0x2a2e34, roughness: 0.36, metalness: 0.78 });
+  const steelMat = new MeshStandardMaterial({ color: 0x9aa0a6, roughness: 0.28, metalness: 0.88 });
+  const dialMat = new MeshStandardMaterial({ color: 0x0b0d10, roughness: 0.16, metalness: 0.12 });
+  const lumeMat = new MeshStandardMaterial({ color: 0xffe2b0, emissive: 0xffc876, emissiveIntensity: 1.15, roughness: 0.35, metalness: 0.0 });
+
+  const geos: BufferGeometry[] = [];
+  const track = <T extends BufferGeometry>(g: T): T => {
+    geos.push(g);
+    return g;
+  };
+
+  // Snug nylon wrist strap hugging the wrist contour cleanly with zero floating gap.
+  const strap = new Mesh(track(new CylinderGeometry(0.0266, 0.0272, 0.017, 24, 1, true)), strapMat);
+  strap.rotation.x = Math.PI / 2;
+  strap.scale.set(1.02, 1, 0.96);
+  root.add(strap);
+
+  // Subtle brushed-steel strap clasp loop flush with the band.
+  const keeper = new Mesh(track(new CylinderGeometry(0.0273, 0.0275, 0.0038, 24, 1, true)), steelMat);
+  keeper.rotation.x = Math.PI / 2;
+  keeper.position.set(0, 0, 0.0065);
+  keeper.scale.set(1.02, 1, 0.96);
+  root.add(keeper);
+
+  // Watch head worn operator-style on the upper-inner left wrist (palm side -Y, slightly toward thumb +X)
+  // so the dark dial and warm-amber luminous ticks face the player when gripping a rifle or shotgun forend.
+  const head = new Group();
+  head.position.set(0.009, -0.0242, 0);
+  head.rotation.z = Math.PI + 0.36;
+  root.add(head);
+
+  const body = new Mesh(track(new CylinderGeometry(0.0145, 0.0155, 0.0068, 20)), bezelMat);
+  head.add(body);
+
+  const bezel = new Mesh(track(new TorusGeometry(0.0132, 0.0019, 8, 20)), steelMat);
+  bezel.rotation.x = Math.PI / 2;
+  bezel.position.y = 0.0034;
+  head.add(bezel);
+
+  // Crown on the side of the bezel.
+  const crown = new Mesh(track(new CylinderGeometry(0.0022, 0.0022, 0.0036, 10)), steelMat);
+  crown.rotation.z = Math.PI / 2;
+  crown.position.set(0.0152, 0.0004, 0);
+  head.add(crown);
+
+  const dial = new Mesh(track(new CylinderGeometry(0.012, 0.012, 0.001, 20)), dialMat);
+  dial.position.y = 0.0036;
+  head.add(dial);
+
+  // Cardinal luminous ticks (12, 3, 6, 9) and tactical hands.
+  const tickGeo = track(new BoxGeometry(0.0014, 0.0005, 0.003));
+  for (let i = 0; i < 4; i++) {
+    const a = (i * Math.PI) / 2;
+    const tick = new Mesh(tickGeo, lumeMat);
+    tick.position.set(Math.sin(a) * 0.0092, 0.0043, Math.cos(a) * 0.0092);
+    tick.rotation.y = a;
+    head.add(tick);
+  }
+  const hourHand = new Mesh(track(new BoxGeometry(0.0013, 0.0005, 0.0058)), lumeMat);
+  hourHand.position.set(0.0016, 0.0046, -0.0016);
+  hourHand.rotation.y = -0.7;
+  head.add(hourHand);
+
+  const minHand = new Mesh(track(new BoxGeometry(0.001, 0.0005, 0.0086)), lumeMat);
+  minHand.position.set(-0.0024, 0.0048, 0.0012);
+  minHand.rotation.y = 1.1;
+  head.add(minHand);
+
+  root.traverse((o) => {
+    o.frustumCulled = false;
+  });
+
+  const mats = [strapMat, bezelMat, steelMat, dialMat, lumeMat];
+  return {
+    root,
+    dispose() {
+      root.removeFromParent();
+      for (const g of geos) g.dispose();
+      for (const m of mats) m.dispose();
+    },
+  };
+}
+
+/**
  * The loaded right arm's skinned meshes, each merged with its mirror image for
  * the left arm, their joints renumbered onto this module's bone order.
  */
@@ -260,7 +400,7 @@ function armParts(scene: Object3D): ArmPart[] {
     for (let i = 0; i < joints.count; i++) {
       for (let c = 0; c < 4; c++) joints.setComponent(i, c, remap[joints.getComponent(i, c)]!);
     }
-    parts.push({ geometry: mergeGeometries([right, mirrored(right)]) ?? right, material: source.material as Material });
+    parts.push({ geometry: mergeGeometries([right, mirrored(right)]) ?? right, material: upgradeSleeveMaterial(source.material as Material) });
     source.geometry.dispose();
   });
   return parts;
@@ -326,6 +466,10 @@ export function buildArms(options: ArmsOptions = {}): ArmsModel {
   const bones: Bone[] = [];
   const right = buildRig(1, bones, rs);
   const left = buildRig(-1, bones, ls);
+
+  // Tactical wrist-watch + nylon strap on the left forearm wrist bone so the left arm reads with crisp tactical contrast.
+  const watch = buildWristWatch();
+  left.twist[TWIST_BONES - 1]!.add(watch.root);
 
   // The skeleton in its rest pose, in arms space; the model is bound to it once it loads.
   const rigRoot = new Group();
@@ -483,6 +627,7 @@ export function buildArms(options: ArmsOptions = {}): ArmsModel {
     },
     dispose(): void {
       disposed = true;
+      watch.dispose();
       disposeParts(meshes.map((m) => ({ geometry: m.geometry, material: m.material as Material })));
       skeleton.dispose();
     },

@@ -35,7 +35,9 @@ export function muffled(world: World, listener: Vec3, source: Vec3): boolean {
  * a sign, a radio, a train's horn far out on the plain, wagons being shunted
  * out of sight, or a lamp humming.
  */
-export type AmbientSource = { readonly kind: 'wind' } | { readonly kind: 'birds' | 'sign' | 'radio' | 'horn' | 'couplings' | 'hum'; readonly position: Vec3 };
+export type AmbientSource =
+  | { readonly kind: 'wind' }
+  | { readonly kind: 'birds' | 'sign' | 'radio' | 'horn' | 'couplings' | 'hum' | 'alpine' | 'jungle' | 'harbor'; readonly position: Vec3 };
 
 /** One ambient sound to play now. */
 export interface AmbientCue {
@@ -89,6 +91,7 @@ export class Ambience {
       { kind: 'birds', event: 'ambientBirds', period: range(4, 11) },
       { kind: 'horn', event: 'ambientHorn', period: range(35, 80) },
       { kind: 'couplings', event: 'ambientCouplings', period: range(12, 30) },
+      { kind: 'harbor', event: 'ambientHarbor', period: range(5, 13) },
     ] as const;
     for (const p of pooled) {
       const places = sources.flatMap((s) => (s.kind === p.kind ? [s.position] : []));
@@ -99,6 +102,8 @@ export class Ambience {
       if (s.kind === 'sign') this.#streams.push({ bed: false, due: 0, cue: (r) => ({ event: 'ambientCreak', params: { position: s.position, intensity: 0.5 + 0.5 * r() } }), period: range(2.5, 6) });
       if (s.kind === 'radio') this.#streams.push({ bed: true, due: 0, cue: () => ({ event: 'ambientRadio', params: { position: s.position } }), period: () => RADIO_PERIOD });
       if (s.kind === 'hum') this.#streams.push({ bed: true, due: 0, cue: () => ({ event: 'ambientHum', params: { position: s.position } }), period: () => HUM_PERIOD });
+      if (s.kind === 'alpine') this.#streams.push({ bed: true, due: 0, cue: () => ({ event: 'ambientAlpine', params: { position: s.position, intensity: this.#indoors ? 0.3 : 1 } }), period: () => WIND_PERIOD });
+      if (s.kind === 'jungle') this.#streams.push({ bed: true, due: 0, cue: () => ({ event: 'ambientJungle', params: { position: s.position, intensity: this.#indoors ? 0.3 : 1 } }), period: () => WIND_PERIOD });
     }
   }
 

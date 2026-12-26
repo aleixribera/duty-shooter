@@ -3,7 +3,7 @@ import { crouchVoice, footstepVoice, jumpVoice, landVoice, mantleVoice, proneVoi
 import { gunshotVoice } from './gunshot';
 import { bulletCrackVoice, casingVoice, impactVoice } from './impacts';
 import { nukeBlastVoice, nukeSirenVoice } from './nuke';
-import { birdsVoice, couplingsVoice, creakVoice, hornVoice, humVoice, radioVoice, windVoice } from './ambience';
+import { alpineWindVoice, birdsVoice, couplingsVoice, creakVoice, harborGullsVoice, hornVoice, humVoice, jungleCanopyVoice, radioVoice, windVoice } from './ambience';
 import { chargeArmedVoice, chargeBeepVoice, chargeDisarmedVoice, chargeKeyVoice, chargeToolVoice } from './charge';
 import { geigerTickVoice, sirenBlastVoice, sirenFallVoice, sirenHoldVoice, sirenRiseVoice } from './countdown';
 import { ringCrackleVoice, ringHumVoice, ringShiftVoice } from './ring';
@@ -94,6 +94,9 @@ export function createDefaultVoices(): Record<SoundEventName, Voice & VoiceExtra
     ambientHorn: hornVoice(),
     ambientCouplings: couplingsVoice(),
     ambientHum: humVoice(),
+    ambientAlpine: alpineWindVoice(),
+    ambientJungle: jungleCanopyVoice(),
+    ambientHarbor: harborGullsVoice(),
     trainHorn: trainHornVoice(),
     trainRumble: trainRumbleVoice(),
     trainClack: trainClackVoice(),

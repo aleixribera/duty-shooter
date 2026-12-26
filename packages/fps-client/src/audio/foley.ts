@@ -319,21 +319,27 @@ export function mantleVoice(): Voice & VoiceExtras {
     keys: ['mantle'],
     key: () => 'mantle',
     render(_key, rng, sr) {
-      const dst = buffer(sr, 0.45);
-      const slap = (at: number, g: number): void => {
-        noiseBurst(dst, sr, rng, { at, attack: 0.0002, tau: 0.006, gain: g, mode: 'bandpass', freq: rng.range(1000, 1400), q: 0.7 });
-        thump(dst, sr, { at, f0: 230, f1: 190, glideTau: 0.01, attack: 0.0008, tau: 0.01, gain: g * 0.6 });
+      const dst = buffer(sr, 0.56);
+      // Beat 1: two-hand gloved ledge-grab with low palm thump + concrete/surface grit.
+      const grab = (at: number, g: number): void => {
+        noiseBurst(dst, sr, rng, { at, attack: 0.0002, tau: 0.007, gain: g, mode: 'bandpass', freq: rng.range(1050, 1450), q: 0.7 });
+        thump(dst, sr, { at, f0: 210, f1: 145, glideTau: 0.012, attack: 0.0008, tau: 0.014, gain: g * 0.65 });
       };
-      slap(0, 1);
-      slap(rng.range(0.07, 0.11), 0.7);
-      cloth(dst, sr, rng, 0.02, 0.3, 0.6, 1400);
-      rattle(dst, sr, rng, 0.08, 0.2, 4, 0.3);
+      grab(0, 1);
+      grab(rng.range(0.065, 0.095), 0.78);
+      cloth(dst, sr, rng, 0.02, 0.22, 0.52, 1350);
+      // Beat 2: muscular push-off + knee/boot scuff up onto the ledge + heavier gear heave.
+      const push = rng.range(0.24, 0.28);
+      thump(dst, sr, { at: push, f0: 135, f1: 78, glideTau: 0.022, attack: 0.002, tau: 0.036, gain: 0.75 });
+      noiseBurst(dst, sr, rng, { at: push + 0.015, attack: 0.006, tau: 0.045, gain: 0.55, mode: 'bandpass', freq: rng.range(1600, 2300), q: 0.6 });
+      cloth(dst, sr, rng, push - 0.02, 0.24, 0.68, 1200);
+      rattle(dst, sr, rng, push + 0.01, 0.18, 5, 0.35);
       return [finish(dst, sr)];
     },
-    gain: (p) => (p.local === true || p.position === undefined ? 0.25 : 0.55),
+    gain: (p) => (p.local === true || p.position === undefined ? 0.28 : 0.56),
     rateJitter: 0.04,
     gainJitterDb: 1,
-    duration: 0.45,
+    duration: 0.56,
   });
 }
 
