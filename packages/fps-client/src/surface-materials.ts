@@ -545,10 +545,16 @@ function albedo(finish: Finish, st: N2, wear: (mask: N) => void): N3 {
       return mix(lit, base.mul(1.9), specks(st, 55, 0.12).mul(0.5)) as N3;
     }
     case 'grass': {
-      // Lush and dry patches, darker clumps, and a slow drift in tone.
-      const patches = smoothstep(float(0.3), float(0.75), noiseAt(st, 0.16));
+      // Sun-baked lawn variation: muted lush/dry patches, worn footpath streaks, darker clumps, and slow tone drift.
+      const patches = smoothstep(float(0.28), float(0.76), noiseAt(st, 0.15));
+      const drySweep = smoothstep(float(0.44), float(0.78), noiseAt(st, 0.055, 'b'));
+      const worn = smoothstep(float(0.58), float(0.84), noiseAt(vec2(x.mul(0.22), y.mul(0.08)) as N2, 1, 'g'));
       const clumps = smoothstep(float(0.45), float(0.8), noiseAt(st, 1.6, 'g'));
-      const grass = mix(base, accent, patches.mul(0.9)).mul(float(1).sub(clumps.mul(0.18))).mul(grain(11, 0.1)).mul(macro(st, 0.1)) as N3;
+      const parchedTint = mix(accent, accent.mul(vec3(1.06, 0.96, 0.82)), drySweep.mul(0.55));
+      const grass = mix(base, parchedTint, max(patches.mul(0.88), worn.mul(0.45)))
+        .mul(float(1).sub(clumps.mul(0.16)))
+        .mul(grain(11, 0.09))
+        .mul(macro(st, 0.11)) as N3;
       return finish.fringe ? fringed(grass, finish.fringe, st, wear) : grass;
     }
     case 'sand': {
@@ -629,12 +635,15 @@ function albedo(finish: Finish, st: N2, wear: (mask: N) => void): N3 {
     case 'dirt':
       return parched(mix(base, accent, noiseAt(st, 0.5).mul(0.6)).mul(grain(6, 0.1)).mul(macro(st, 0.13)) as N3, st);
     case 'gravel': {
-      // Broad dusty and compacted ballast/oil patches break up repeating pebble tiles across large yards.
-      const patch = smoothstep(float(0.28), float(0.74), noiseAt(st, 0.045, 'r'));
-      const oil = smoothstep(float(0.58), float(0.84), noiseAt(st, 0.14, 'g'));
-      const tint = mix(vec3(0.92, 0.94, 0.98), vec3(1.08, 1.01, 0.93), patch);
-      const tone = mix(float(0.84), float(1.16), patch).mul(float(1).sub(oil.mul(0.22)));
-      return base.mul(tint).mul(tone).mul(grain(1.2, 0.08)).mul(macro(st, 0.14)) as N3;
+      // Dual-scale macro/micro breakup: broad yard-scale dust & compacted ballast drifts plus finer oil/grit variation
+      // so large rail yards never read as repeating leopard-spot Voronoi tiles.
+      const macroDrift = smoothstep(float(0.24), float(0.76), noiseAt(st, 0.022, 'r'));
+      const midPatch = smoothstep(float(0.32), float(0.74), noiseAt(st, 0.085, 'b'));
+      const oil = smoothstep(float(0.62), float(0.86), noiseAt(st, 0.16, 'g'));
+      const fineGrit = grain(4.2, 0.07).mul(grain(0.85, 0.06));
+      const tint = mix(vec3(0.91, 0.93, 0.96), vec3(1.07, 1.01, 0.93), macroDrift.mul(0.65).add(midPatch.mul(0.35)));
+      const tone = mix(float(0.86), float(1.13), macroDrift.mul(0.55).add(midPatch.mul(0.45))).mul(float(1).sub(oil.mul(0.19)));
+      return base.mul(tint).mul(tone).mul(fineGrit).mul(macro(st, 0.12)) as N3;
     }
     case 'tile': {
       const grout = grooves(x, px, 0.3, 0.008).mul(grooves(y, py, 0.3, 0.008));
@@ -805,7 +814,7 @@ class SurfaceMaterial extends NodeMaterial {
  * smooth: at full strength the stucco's half-metre hollows mottled walls and ceilings alike, a room in blotchy brown
  * render (review 2026-11-12d). It keeps a faint grain. Worn plaster keeps its render.
  */
-const RELIEF_STRENGTH: Partial<Readonly<Record<Family, number>>> = { plaster: 0.3 };
+const RELIEF_STRENGTH: Partial<Readonly<Record<Family, number>>> = { plaster: 0.3, gravel: 0.62 };
 
 /**
  * The material for one finish on static, lightmapped surfaces. With `creases`, its geometry carries faceCreases
@@ -838,10 +847,11 @@ export function surfaceMaterial(finish: Finish, baked: Baked, options: { readonl
       // Open ground's stones and cracks are in the relief: dirt lies in the low places, stone stands pale.
       // Macro windblown dust/packed patches soften crevices over broad swaths so open yards don't read as repeating Voronoi wallpaper.
       if (HEX_FAMILIES.has(finish.family)) {
-        const fill = smoothstep(float(0.38), float(0.78), noiseAt(st, 0.075, 'r'));
-        const lo = mix(float(0.76), float(0.92), fill);
-        const hi = mix(float(1.09), float(1.02), fill);
-        a.assign(a.mul(mix(lo, hi, smoothstep(float(0.12), float(0.62), surface.z))));
+        // Dual-scale dust-fill modulation softens repeating Voronoi pebble rings across wide gravel/sand yards.
+        const fill = smoothstep(float(0.3), float(0.76), noiseAt(st, 0.032, 'r').mul(0.6).add(noiseAt(st, 0.11, 'g').mul(0.4)));
+        const lo = mix(float(0.82), float(0.94), fill);
+        const hi = mix(float(1.06), float(1.01), fill);
+        a.assign(a.mul(mix(lo, hi, smoothstep(float(0.14), float(0.64), surface.z))));
       }
     }
     return vec4(a, 1);
@@ -910,12 +920,15 @@ class OpenGroundModel extends LightingModel {
     const wn = normalWorld as unknown as N3;
     const up = n.y.mul(0.5).add(0.5);
     const field = skyLight(wn);
-    const sky = mix(vec3(0.16, 0.16, 0.2) as unknown as N3, (light.skyZenith as unknown as N3).mul(1.4).add(0.2), up).mul(field.open);
+    const skyBase = mix(vec3(0.16, 0.16, 0.2) as unknown as N3, (light.skyZenith as unknown as N3).mul(1.4).add(0.2), up).mul(field.open);
     const sunVis = this.#mask.mul(field.sun);
     const sun = sunColor.mul(max(dot(n, sunDir), float(0)).mul(sunVis));
     // Low-cost grazing specular & roughness variation: snow (bright & cool) and bare rock slopes catch subtle glint while soil/grass stays matte.
     const luma = dot(this.#albedo, vec3(0.2126, 0.7152, 0.0722));
     const snow = smoothstep(float(0.42), float(0.72), luma);
+    // Cool cerulean sky-shadow bounce on snow and bright alpine slopes in shadow.
+    const shadowBounce = mix(vec3(1, 1, 1), vec3(0.78, 0.9, 1.16), snow.mul(float(1).sub(sunVis)).mul(0.55));
+    const sky = skyBase.mul(shadowBounce);
     const slope = float(1).sub(smoothstep(float(0.6), float(0.84), wn.y));
     const glint = float(OPEN_GROUND_GLINT.base).add(snow.mul(OPEN_GROUND_GLINT.snowBoost)).add(slope.mul(OPEN_GROUND_GLINT.rockBoost));
     const v = normalize(cameraPosition.sub(positionWorld)) as unknown as N3;
@@ -1018,7 +1031,7 @@ export function terrainMaterial(colors: TerrainColors): NodeMaterial {
   const steep = smoothstep(float(0.66), float(0.8), (normalWorld as unknown as N3).y);
   const coarse = mx_noise_float(positionWorld.xz.mul(0.09) as never) as unknown as N;
   const fine = mx_noise_float(positionWorld.xz.mul(0.7) as never) as unknown as N;
-  if (colors.layered) return layeredGround(colors, paint, steep, coarse);
+  if (colors.layered) return layeredGround(colors, paint, coarse);
   const a = mix(color(BARE_ROCK) as unknown as N3, paint, steep).mul(coarse.mul(0.14).add(fine.mul(0.08)).add(1)) as N3;
   const m = new SurfaceMaterial(() => new OpenGroundModel(a));
   m.colorNode = vec4(a, 1);
@@ -1043,7 +1056,7 @@ const GROUND_PATCH_STRENGTH = 0.22;
  * it, and steep ground shows the cliff layer from the side (triplanar), so no
  * slope looks stretched.
  */
-function layeredGround(colors: TerrainColors, paint: N3, flat: N, coarse: N): NodeMaterial {
+function layeredGround(colors: TerrainColors, paint: N3, coarse: N): NodeMaterial {
   const [ox, oz] = colors.origin;
   const [sx, sz] = colors.size;
   const { color: photos, relief } = groundTextures();
@@ -1080,7 +1093,9 @@ function layeredGround(colors: TerrainColors, paint: N3, flat: N, coarse: N): No
   // Every read in a branch takes its gradients from outside it, where they are legal.
   m.colorNode = Fn(() => {
     // Worked out ahead of the branches: a shared node first used inside one is only set inside it.
-    const open = flat.toVar('groundFlat') as N;
+    // Noise-modulated slope transition lets scree and bare rock bleed organically onto steep shoulders instead of forming a hard contour line.
+    const slopeJitter = noiseAt(p, 0.055, 'b').sub(0.5).mul(0.16);
+    const open = smoothstep(float(0.58), float(0.84), g.y.add(slopeJitter)).toVar('groundFlat') as N;
     const at = st.toVar('groundSt') as N2;
     const which = layer.toVar('groundLayerHere');
     const w = raw.div(raw.x.add(raw.y).add(raw.z)).toVar('groundHex') as N3;
@@ -1114,10 +1129,13 @@ function layeredGround(colors: TerrainColors, paint: N3, flat: N, coarse: N): No
     });
     If(open.lessThan(1) as never, () => {
       const side = (uvs: N2, gx: N2, gy: N2) => (texture(photos, uvs as never).depth(int(cliff)).grad(gx as never, gy as never) as unknown as N4).rgb as N3;
-      // Low-frequency vertical warp breaks up horizontal strata banding on tall mountains.
-      const cliffWarp = noiseAt(p, 0.015, 'r').sub(0.5).mul(2.2);
+      // Dual-frequency 3D-sheared warp + diagonal fracture/scree modulation breaks up horizontal strata on tall alpine cliffs.
+      const py = positionWorld.y as unknown as N;
+      const sheared = p.add(vec2(py.mul(0.55), py.mul(-0.42))) as N2;
+      const cliffWarp = noiseAt(p, 0.014, 'r').sub(0.5).mul(3.4).add(noiseAt(sheared, 0.065, 'g').sub(0.5).mul(1.6));
       const qw = vec3(q.x, q.y.add(cliffWarp), q.z) as N3;
-      const rockMacro = noiseAt(p, 0.022, 'g').sub(0.5).mul(0.32).add(1);
+      const scree = smoothstep(float(0.32), float(0.76), noiseAt(vec2(p.x.mul(0.08).add(py.mul(0.11)), p.y.mul(0.08).sub(py.mul(0.09))) as N2, 1, 'b'));
+      const rockMacro = noiseAt(p, 0.022, 'g').sub(0.5).mul(0.32).add(1).mul(mix(float(0.84), float(1.14), scree));
       const along = (v: N3) => vec2(v.z, v.y.negate()) as N2;
       const over = (v: N3) => vec2(v.x, v.y.negate()) as N2;
       rock.assign(side(along(qw), along(qx), along(qy)).mul(across.x).add(side(over(qw), over(qx), over(qy)).mul(across.y)).mul(rockMacro));
@@ -1126,9 +1144,16 @@ function layeredGround(colors: TerrainColors, paint: N3, flat: N, coarse: N): No
     const tint = clamp(paint.div(max(means.element(layer) as unknown as N3, vec3(0.01, 0.01, 0.01))), vec3(0.15, 0.15, 0.15), vec3(5, 5, 5)) as N3;
     const macroWide = noiseAt(p, 1 / 58, 'g').sub(0.5).mul(0.22).add(1) as N;
     const patch = noiseAt(p, 1 / GROUND_PATCH, 'r').sub(0.5).mul(GROUND_PATCH_STRENGTH * 2).add(1).mul(macroWide).mul(coarse.mul(0.08).add(1)) as N;
+    // Alpine granite tint & normal-weighted snow caps on high-altitude / cold-region cliffs so Frostbite ridges read as snow-dusted crags.
+    const alpine = smoothstep(float(40), float(64), positionWorld.y as unknown as N);
+    const alpineTint = vec3(0.42, 0.45, 0.51).div(vec3(...GROUND_LAYERS[cliff]!.mean)) as N3;
+    const cliffColor = rock.mul(mix(rockTint, alpineTint, alpine));
+    const capNoise = noiseAt(p, 0.085, 'r').sub(0.5).mul(0.22);
+    const snowCap = smoothstep(float(0.46), float(0.72), g.y.add(capNoise)).mul(alpine).mul(float(1).sub(open));
     // The photo's +y runs up its picture, which is the world's -z.
     const lean = bump.xy.mul(2).sub(1).mul(GROUND_RELIEF) as N2;
-    albedo.assign(mix(rock.mul(rockTint), photo.mul(tint), open).mul(patch));
+    const baseGround = mix(cliffColor, photo.mul(tint), open).mul(patch);
+    albedo.assign(mix(baseGround, vec3(0.84, 0.89, 0.96), snowCap.mul(0.88)));
     normal.assign(normalize(g.add(vec3(lean.x, float(0), lean.y.negate()).mul(open))));
     return vec4(albedo, 1);
   })();

@@ -2,10 +2,12 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { abs, attribute, cos, dFdx, dFdy, distance, float, int, length, log2, max, mix, normalLocal, normalWorld, normalWorldGeometry, pow, positionLocal, positionWorld, select, sin, smoothstep, step, texture, time, uv, vec2, vec3 } from 'three/tsl';
 import {
+  Box3,
   BufferAttribute,
   BufferGeometry,
   Color,
   Euler,
+  Frustum,
   Group,
   InstancedBufferAttribute,
   InstancedMesh,
@@ -17,6 +19,7 @@ import {
   SRGBColorSpace,
   TextureLoader,
   Vector3,
+  type Camera,
   type Material,
   type Texture,
   type Object3D,
@@ -454,8 +457,8 @@ const SINGLE_TILE_LIMIT = 64;
 const SINGLE_TILE_SPAN = 160;
 /** Metres a side of merged static built-kit cells (tight 128 m cells keep shadow/frustum culling and near-LOD crisp). */
 const BUILT_MERGE_CELL = 128;
-const BUILT_MERGED_REGULAR_NEAR = 75;
-const BUILT_MERGED_LANDMARK_NEAR = 160;
+const BUILT_MERGED_REGULAR_NEAR = 60;
+const BUILT_MERGED_LANDMARK_NEAR = 140;
 /** Distance (m) within which static plant/built chunks cast sun shadows (tightly bound to the shadow map extent). */
 const SHADOW_REACH = PICTURE.shadowDistance + 8;
 const SHADOW_REACH2 = SHADOW_REACH * SHADOW_REACH;
@@ -474,6 +477,20 @@ function setMeshesVisible(meshes: readonly InstancedMesh[], visible: boolean): v
   for (const m of meshes) {
     if (m.visible !== visible) m.visible = visible;
   }
+}
+
+const _cullBox = new Box3();
+const _cullFrustum = new Frustum();
+const _cullProj = new Matrix4();
+const _camFwd = new Vector3();
+
+/** Margin (m) padded onto tile/quad/block bounds during frustum tests so tall tree crowns & sway never clip at screen edges. */
+const FRUSTUM_PAD = 8;
+
+function boxInFrustum(frustum: Frustum, x0: number, x1: number, y0: number, y1: number, z0: number, z1: number): boolean {
+  _cullBox.min.set(x0 - FRUSTUM_PAD, y0 - 4, z0 - FRUSTUM_PAD);
+  _cullBox.max.set(x1 + FRUSTUM_PAD, y1 + 18, z1 + FRUSTUM_PAD);
+  return frustum.intersectsBox(_cullBox);
 }
 
 function boxDist2(x0: number, x1: number, y0: number, y1: number, z0: number, z1: number, x: number, y: number, z: number): number {
@@ -743,14 +760,17 @@ export class TiledKindView {
   }
 
   /** Toggles tile/quad/block visibility around `(x, y, z)` at magnification `zoom` without touching any GPU buffers. */
-  update(x: number, y: number, z: number, zoom = 1): void {
+  update(x: number, y: number, z: number, zoom = 1, frustum: Frustum | null = null): void {
     const far = this.#kind.far * zoom * this.#reach;
     const near = this.#kind.near * zoom * this.#reach;
     const far2 = far * far;
     const near2 = near * near;
+    // Keep tighter 128 m quad LODs out to at least 160 m so frustum culling drops off-screen half-blocks cleanly.
+    const blockLodMin2 = Math.max(near * 2.5, 160) ** 2;
     for (const block of this.#blocks) {
       const bd2 = boxDist2(block.x0, block.x1, block.y0, block.y1, block.z0, block.z1, x, y, z);
-      if (bd2 > far2) {
+      const outOfView = frustum !== null && bd2 > SHADOW_REACH2 && !boxInFrustum(frustum, block.x0, block.x1, block.y0, block.y1, block.z0, block.z1);
+      if (bd2 > far2 || outOfView) {
         if (block.lodMeshes) setMeshesVisible(block.lodMeshes, false);
         for (const q of block.quads) {
           if (q.lodMeshes) setMeshesVisible(q.lodMeshes, false);
@@ -759,7 +779,7 @@ export class TiledKindView {
             if (t.lodMeshes) setMeshesVisible(t.lodMeshes, false);
           }
         }
-      } else if (block.lodMeshes && bd2 > near2) {
+      } else if (block.lodMeshes && bd2 > blockLodMin2) {
         setMeshesVisible(block.lodMeshes, true);
         for (const q of block.quads) {
           if (q.lodMeshes) setMeshesVisible(q.lodMeshes, false);
@@ -772,7 +792,8 @@ export class TiledKindView {
         if (block.lodMeshes) setMeshesVisible(block.lodMeshes, false);
         for (const q of block.quads) {
           const qd2 = boxDist2(q.x0, q.x1, q.y0, q.y1, q.z0, q.z1, x, y, z);
-          if (qd2 > far2) {
+          const qOut = frustum !== null && qd2 > SHADOW_REACH2 && !boxInFrustum(frustum, q.x0, q.x1, q.y0, q.y1, q.z0, q.z1);
+          if (qd2 > far2 || qOut) {
             if (q.lodMeshes) setMeshesVisible(q.lodMeshes, false);
             for (const t of q.tiles) {
               setMeshesVisible(t.nearMeshes, false);
@@ -788,7 +809,8 @@ export class TiledKindView {
             if (q.lodMeshes) setMeshesVisible(q.lodMeshes, false);
             for (const t of q.tiles) {
               const td2 = boxDist2(t.x0, t.x1, t.y0, t.y1, t.z0, t.z1, x, y, z);
-              if (td2 > far2) {
+              const tOut = frustum !== null && td2 > SHADOW_REACH2 && !boxInFrustum(frustum, t.x0, t.x1, t.y0, t.y1, t.z0, t.z1);
+              if (td2 > far2 || tOut) {
                 setMeshesVisible(t.nearMeshes, false);
                 if (t.lodMeshes) setMeshesVisible(t.lodMeshes, false);
               } else if (td2 <= near2 || !t.lodMeshes) {
@@ -1028,27 +1050,45 @@ export class PlantsView {
   #zoom = 1;
   #lastZoom = 1;
   #lastPos: readonly [number, number, number] | null = null;
+  #lastFwd: readonly [number, number, number] | null = null;
 
   /**
-   * Toggles pre-built spatial tile chunks by visibility around the camera.
-   * Re-checks every 8 m of movement (or on zoom change) — zero GPU buffer writes.
+   * Toggles pre-built spatial tile chunks by visibility around the camera,
+   * skipping frustum-outside tiles/quads/blocks beyond shadow reach — zero GPU buffer writes.
    */
-  update(position: readonly [number, number, number]): void {
+  update(position: readonly [number, number, number], camera: Camera | null = null): void {
     if (this.#kinds.length === 0 && this.#builtCells.length === 0) return;
     const [x, y, z] = position;
-    if (this.#lastPos !== null && this.#zoom === this.#lastZoom) {
+    let frustum: Frustum | null = null;
+    let turned = false;
+    if (camera) {
+      camera.updateMatrixWorld();
+      camera.getWorldDirection(_camFwd);
+      if (this.#lastFwd === null) {
+        turned = true;
+      } else {
+        const dotFwd = _camFwd.x * this.#lastFwd[0] + _camFwd.y * this.#lastFwd[1] + _camFwd.z * this.#lastFwd[2];
+        turned = dotFwd < 0.996;
+      }
+      _cullProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      _cullFrustum.setFromProjectionMatrix(_cullProj);
+      frustum = _cullFrustum;
+    }
+    if (!turned && this.#lastPos !== null && this.#zoom === this.#lastZoom) {
       const moved = Math.hypot(x - this.#lastPos[0], y - this.#lastPos[1], z - this.#lastPos[2]);
       if (moved < 8) return;
     }
     this.#lastPos = [x, y, z];
     this.#lastZoom = this.#zoom;
-    for (const k of this.#kinds) k.update(x, y, z, this.#zoom);
+    if (camera) this.#lastFwd = [_camFwd.x, _camFwd.y, _camFwd.z];
+    for (const k of this.#kinds) k.update(x, y, z, this.#zoom, frustum);
     const zoom = this.#zoom;
     for (const c of this.#builtCells) {
       const far = c.far * zoom;
       const near = c.near * zoom;
       const d2 = boxDist2(c.x0, c.x1, c.y0, c.y1, c.z0, c.z1, x, y, z);
-      if (d2 > far * far) {
+      const out = frustum !== null && d2 > SHADOW_REACH2 && !boxInFrustum(frustum, c.x0, c.x1, c.y0, c.y1, c.z0, c.z1);
+      if (d2 > far * far || out) {
         c.nearMesh.visible = false;
         if (c.lodMesh) c.lodMesh.visible = false;
       } else if (d2 <= near * near || !c.lodMesh) {

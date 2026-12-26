@@ -1,8 +1,8 @@
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { attribute, float, mix } from 'three/tsl';
+import { attribute, clamp, dot, float, mix, normalWorld, positionWorldDirection, pow } from 'three/tsl';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { BufferAttribute, BufferGeometry, Color, Group, Matrix4, Mesh, MeshBasicNodeMaterial, MeshStandardNodeMaterial, Quaternion, Vector3, type Material, type Object3D } from 'three/webgpu';
-import { lampMaterial, roomMaterial, vehicleGlassMaterial } from './surface-materials';
+import { horizonColor, lampMaterial, roomMaterial, skyZenith, vehicleGlassMaterial } from './surface-materials';
 import type { Family, Finish, MapModels, ModelPlacement } from './surfaces';
 
 /** How each family shines on a model (the finishes' patterns are for the baked surfaces; models take their colour). */
@@ -33,6 +33,13 @@ function finishMaterial(): Material {
   m.roughnessNode = pbr.x;
   m.metalnessNode = pbr.y;
   m.aoNode = ao;
+  // Subtle satin metallic clearcoat & sky-bounce rim so dark weathered steel (e.g. tank cars at dusk) catches sky sheen instead of collapsing to black.
+  const n = normalWorld;
+  const view = positionWorldDirection.negate();
+  const fresnel = pow(float(1).sub(clamp(dot(n, view), float(0), float(1))), float(3.2));
+  const upSky = mix(horizonColor, skyZenith, clamp(n.y.mul(0.5).add(0.5), float(0), float(1)));
+  const satin = pbr.y.mul(float(1).sub(pbr.x)).mul(ao);
+  m.emissiveNode = upSky.mul(fresnel.mul(0.24).add(clamp(n.y, float(0), float(1)).mul(0.06))).mul(satin);
   return m;
 }
 

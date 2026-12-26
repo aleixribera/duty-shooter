@@ -133,7 +133,8 @@ const GROWTH: Readonly<Record<string, { spacing: number; chance: number; mix: re
   rock: { spacing: 5.5, chance: 0.6, mix: [['bush-dry', 70], ['grass-dry', 30]], tufts: 'tuft-dry' },
   ash: { spacing: 4, chance: 0.85, mix: [['grass-dry', 55], ['bush-dry', 45]], tufts: 'tuft-dry' },
   beach: { spacing: 7, chance: 0.4, mix: [['grass-dry', 100]], tufts: 'tuft-dry' },
-  snow: { spacing: 4.2, chance: 0.8, mix: [['juniper', 100]], tufts: null },
+  // Frostbite junipers gather in wind-sheltered copses and lee pockets around rocks/pines instead of uniform snowfield scatter.
+  snow: { spacing: 4.8, chance: 0.72, mix: [['juniper', 100]], tufts: null },
 };
 
 /** Tufts: metres between them, and the chance of one. */
@@ -287,17 +288,17 @@ class Kinds {
   }
 }
 
-/** Rocks under 6 m are left out past 140 m, as the surfaces' far blocks leave out their solids (ticket 10). */
+/** Rocks under 6 m are left out past 95 m, as the surfaces' far blocks leave out their solids (ticket 10). */
 const SMALL_ROCK = 6;
-const FAR_SMALL = 140;
+const FAR_SMALL = 95;
 /** Large rocks and valley broadleaf crowns past these ranges sit deep in aerial haze; alpine pines stay visible across the skyline. */
-const FAR_ROCK = 360;
-const FAR_PINE_CROWN = 1000;
-const FAR_BROADLEAF_CROWN = 380;
+const FAR_ROCK = 240;
+const FAR_PINE_CROWN = 620;
+const FAR_BROADLEAF_CROWN = 240;
 /** A trunk past this is under a pixel wide, and its crown stands over it. */
-const FAR_TRUNK = 130;
+const FAR_TRUNK = 85;
 
-const rockKind = (asset: string, small: boolean, layer: string): Omit<PlantKind, 'instances'> => ({ asset, lod: `${asset}-lod`, near: 14, far: small ? FAR_SMALL : FAR_ROCK, thin: false, sway: 0, layer });
+const rockKind = (asset: string, small: boolean, layer: string): Omit<PlantKind, 'instances'> => ({ asset, lod: `${asset}-lod`, near: 10, far: small ? FAR_SMALL : FAR_ROCK, thin: false, sway: 0, layer });
 
 /**
  * The ground photo layer a rock wears (ticket 78), by the Region it stands in:
@@ -310,18 +311,18 @@ function rockLayer(asset: string, region: RegionId): string {
   return region === 'mutant-jungle' ? 'moss' : 'boulder';
 }
 const KIND = {
-  'pine-trunk': { asset: 'pine-trunk', lod: 'pine-trunk-lod', near: 15, far: FAR_TRUNK, thin: false, sway: 0 },
-  'pine-crown': { asset: 'pine-crown', lod: 'pine-crown-lod', near: 16, far: FAR_PINE_CROWN, thin: false, sway: 0.002 },
-  'broadleaf-trunk': { asset: 'broadleaf-trunk', lod: 'broadleaf-trunk-lod', near: 15, far: FAR_TRUNK, thin: false, sway: 0 },
-  'broadleaf-crown': { asset: 'broadleaf-crown', lod: 'broadleaf-crown-lod', near: 15, far: FAR_BROADLEAF_CROWN, thin: false, sway: 0.002 },
-  'bush-leafy': { asset: 'bush-leafy', lod: 'bush-leafy-lod', near: 12, far: 110, thin: false, sway: 0.03 },
-  'bush-dry': { asset: 'bush-dry', lod: 'bush-dry-lod', near: 12, far: 110, thin: false, sway: 0.03 },
-  juniper: { asset: 'juniper', lod: 'juniper-lod', near: 12, far: 110, thin: false, sway: 0.02 },
-  fern: { asset: 'fern', lod: 'fern-lod', near: 10, far: 75, thin: true, sway: 0.05 },
-  'grass-tall': { asset: 'grass-tall', lod: 'grass-tall-lod', near: 10, far: 80, thin: true, sway: 0.07 },
-  'grass-dry': { asset: 'grass-dry', lod: 'grass-dry-lod', near: 10, far: 80, thin: true, sway: 0.07 },
-  tuft: { asset: 'tuft', lod: null, near: 24, far: 24, thin: true, sway: 0.08 },
-  'tuft-dry': { asset: 'tuft-dry', lod: null, near: 24, far: 24, thin: true, sway: 0.08 },
+  'pine-trunk': { asset: 'pine-trunk', lod: 'pine-trunk-lod', near: 10, far: FAR_TRUNK, thin: false, sway: 0 },
+  'pine-crown': { asset: 'pine-crown', lod: 'pine-crown-lod', near: 11, far: FAR_PINE_CROWN, thin: false, sway: 0.002 },
+  'broadleaf-trunk': { asset: 'broadleaf-trunk', lod: 'broadleaf-trunk-lod', near: 10, far: FAR_TRUNK, thin: false, sway: 0 },
+  'broadleaf-crown': { asset: 'broadleaf-crown', lod: 'broadleaf-crown-lod', near: 11, far: FAR_BROADLEAF_CROWN, thin: false, sway: 0.002 },
+  'bush-leafy': { asset: 'bush-leafy', lod: 'bush-leafy-lod', near: 9, far: 78, thin: false, sway: 0.03 },
+  'bush-dry': { asset: 'bush-dry', lod: 'bush-dry-lod', near: 9, far: 78, thin: false, sway: 0.03 },
+  juniper: { asset: 'juniper', lod: 'juniper-lod', near: 9, far: 78, thin: false, sway: 0.02 },
+  fern: { asset: 'fern', lod: 'fern-lod', near: 8, far: 71, thin: true, sway: 0.05 },
+  'grass-tall': { asset: 'grass-tall', lod: 'grass-tall-lod', near: 8, far: 71, thin: true, sway: 0.07 },
+  'grass-dry': { asset: 'grass-dry', lod: 'grass-dry-lod', near: 8, far: 71, thin: true, sway: 0.07 },
+  tuft: { asset: 'tuft', lod: null, near: 18, far: 18, thin: true, sway: 0.08 },
+  'tuft-dry': { asset: 'tuft-dry', lod: null, near: 18, far: 18, thin: true, sway: 0.08 },
 } as const satisfies Record<string, Omit<PlantKind, 'instances'>>;
 
 export interface PlantLayout {
@@ -388,21 +389,27 @@ export function placePlants(ground: PlantGround, dressed: readonly DressedPiece[
   };
   const patch = patches(2929, PATCH);
 
-  // Grounded shrub & tuft skirts tucked around the perimeter of rock outcrops so boulders sit naturally in the landscape.
+  // Grounded shrub & tuft skirts tucked around rock outcrops and wind-sheltered pockets around Frostbite rocks & pines.
   for (const p of dressed) {
-    if (p.kind !== 'rock' || p.region === 'sea' || !p.dress || p.dress.asset.startsWith('rubble-')) continue;
-    const baseR = Math.max(p.width, p.depth) * 0.55 + 0.75;
-    const count = 1 + (r() < 0.55 ? 1 : 0);
+    if (p.region === 'sea' || !p.dress) continue;
+    const isFrostbite = p.region === 'frostbite-peaks';
+    const isRock = p.kind === 'rock' && !p.dress.asset.startsWith('rubble-');
+    const isFrostPine = isFrostbite && p.kind === 'trunk';
+    if (!isRock && !isFrostPine) continue;
+    const baseR = Math.max(p.width, p.depth) * 0.55 + (isFrostPine ? 0.6 : 0.75);
+    const count = isFrostbite ? 2 + (r() < 0.65 ? 1 : 0) + (isRock && r() < 0.45 ? 1 : 0) : 1 + (r() < 0.55 ? 1 : 0);
+    // Prevailing wind blows off the NW massif toward SE (+x, +z); alpine junipers huddle on the sheltered lee arc.
+    const leeBase = 0.72 + (r() - 0.5) * 0.6;
     for (let k = 0; k < count; k++) {
-      const ang = r() * Math.PI * 2;
-      const dist = baseR + r() * 0.9;
+      const ang = isFrostbite ? leeBase + (r() - 0.5) * 2.1 : r() * Math.PI * 2;
+      const dist = baseR + r() * (isFrostbite ? 1.5 : 0.9);
       const sx = p.x + Math.cos(ang) * dist;
       const sz = p.z + Math.sin(ang) * dist;
       const layer = layerAt(sx, sz);
       const growth = layer ? GROWTH[layer] : undefined;
       if (!growth) continue;
       const plant: SoftPlant = layer === 'snow' ? 'juniper' : growth.mix[0]![0];
-      const size = 0.65 + r() * 0.35;
+      const size = isFrostbite ? 0.68 + r() * 0.46 : 0.65 + r() * 0.35;
       const reach = SOFT_PLANTS[plant].reach * size;
       const y = growsAt(sx, sz, reach);
       if (y === null) continue;
@@ -424,7 +431,9 @@ export function placePlants(ground: PlantGround, dressed: readonly DressedPiece[
       const layer = layerAt(px, pz);
       const growth = layer ? GROWTH[layer] : undefined;
       if (!growth) continue;
-      const thick = Math.max(0, 1 + (patch(px, pz) - 0.5) * 2 * PATCH_STRENGTH);
+      const pVal = patch(px, pz);
+      // On snow, sharpen patch contrast into clean windswept snow lanes vs wind-sheltered juniper copses.
+      const thick = layer === 'snow' ? (pVal > 0.34 ? 1.55 : 0.14) : Math.max(0, 1 + (pVal - 0.5) * 2 * PATCH_STRENGTH);
       const chance = growth.chance * thick * (step / growth.spacing) ** 2;
       if (r() >= chance) continue;
       let pick = r() * growth.mix.reduce((sum, [, w]) => sum + w, 0);
@@ -445,6 +454,20 @@ export function placePlants(ground: PlantGround, dressed: readonly DressedPiece[
       const tint = plant === 'bush-dry' || plant === 'grass-dry' ? DRY : LEAF[region];
       kinds.add(KIND[plant], px, y - 0.08, pz, r() * Math.PI * 2, size, size * (0.85 + r() * 0.3), size, shade(tint, 0.82 + r() * 0.3), snow);
       soft.push({ x: px, z: pz, radius: reach, bottom: y - 0.2, top: y + SOFT_PLANTS[plant].top * size });
+      // In snow copses, tuck a smaller companion juniper downwind to form natural wind-sheltered clusters.
+      if (layer === 'snow' && pVal > 0.42 && r() < 0.4) {
+        const ang = 0.72 + (r() - 0.5) * 1.4;
+        const dist = 0.95 + r() * 0.65;
+        const cx = px + Math.cos(ang) * dist;
+        const cz = pz + Math.sin(ang) * dist;
+        const cSize = 0.58 + r() * 0.32;
+        const cReach = SOFT_PLANTS.juniper.reach * cSize;
+        const cy = growsAt(cx, cz, cReach);
+        if (cy !== null) {
+          kinds.add(KIND.juniper, cx, cy - 0.08, cz, r() * Math.PI * 2, cSize, cSize * (0.8 + r() * 0.25), cSize, shade(tint, 0.78 + r() * 0.26), snow);
+          soft.push({ x: cx, z: cz, radius: cReach, bottom: cy - 0.2, top: cy + SOFT_PLANTS.juniper.top * cSize });
+        }
+      }
     }
   }
 

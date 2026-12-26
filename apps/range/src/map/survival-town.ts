@@ -130,8 +130,11 @@ const FINISHES: Readonly<Record<string, Finish>> = {
   foundation: { family: 'concrete', color: 0x8f8b83, accent: 0x747068 },
   'foundation.cap': { family: 'concrete', color: 0xa8a399, accent: 0x8d887e },
   curb: { family: 'concrete', color: 0xb7b1a6, accent: 0x979287 },
+  'door.threshold': { family: 'concrete', color: 0x54504a, accent: 0x3e3b36 },
+  'door.recess': { family: 'paint', color: 0x3a3732, roughness: 0.78 },
   // The lawns thin out into the desert over a few metres, along a ragged line: a ruled edge read as a green rectangle pasted on the sand (review 2026-11-12d).
-  lawn: { family: 'grass', color: 0x768a42, accent: 0xa09c5e, fringe: { rect: LAWN, width: 5, into: DESERT } },
+  // Muted sun-baked olive-sage with warm straw patches fits the 1955 Nevada test site instead of flat lime green.
+  lawn: { family: 'grass', color: 0x6c7448, accent: 0x9b8e63, fringe: { rect: LAWN, width: 5, into: DESERT } },
   street: { family: 'asphalt', color: 0x47494c },
   desert: { family: 'sand', color: DESERT },
   brick: { family: 'brick', color: 0xa4573f, accent: 0xd2c8b8 },
@@ -436,6 +439,18 @@ function buildHouse(side: Side): void {
   plinth(east, 'z', 1);
   plinth(west, 'z', -1);
 
+  // Recessed dark shadow-reveal doorway jamb trim on exterior front & back entries (visual-only within 3 cm of jamb solids).
+  const doorReveal = (left: Solid | undefined, right: Solid | undefined) => {
+    if (left) {
+      b.decorateBox(left, [left.max[0] - 0.012, 0.01, left.min[2] + 0.025], [left.max[0] + 0.028, DOOR_H - 0.02, left.max[2] - 0.025], 'door.recess');
+    }
+    if (right) {
+      b.decorateBox(right, [right.min[0] - 0.028, 0.01, right.min[2] + 0.025], [right.min[0] + 0.012, DOOR_H - 0.02, right.max[2] - 0.025], 'door.recess');
+    }
+  };
+  doorReveal(front[1], front[2]);
+  doorReveal(back[0], back[1]);
+
   // Inside stairs to the upper floor, climbing away from the street: painted risers, wooden treads, and a side plastered
   // like the room's walls (each step's long faces are its `edge`); in trim paint the side was a flat off-white sawtooth.
   const S = HOUSE.stairs;
@@ -602,6 +617,10 @@ function buildGround(b: Builder, sides: readonly Side[]): void {
   for (const side of sides) {
     const M = HOUSE.main;
     const G = HOUSE.garage;
+    // Subtle darkened interior-threshold sill plates at the front, back, and garage rear doorways.
+    layers.push({ rect: side.rectD(HOUSE.frontDoor.x0 - 0.05, HOUSE.frontDoor.x0 + DOOR_W + 0.05, M.d0 - 0.28, M.d0 + 0.42), material: 'concrete', look: 'door.threshold' });
+    layers.push({ rect: side.rectD(-4.05, -4 + DOOR_W + 0.05, M.d1 - 0.42, M.d1 + 0.28), material: 'concrete', look: 'door.threshold' });
+    layers.push({ rect: side.rectD(-12.05, -12 + DOOR_W + 0.05, G.d1 - 0.36, G.d1 + 0.24), material: 'concrete', look: 'door.threshold' });
     layers.push({ rect: side.rectD(M.x0 - OUTER / 2, M.x1 + OUTER / 2, M.d0 - OUTER / 2, M.d1 + OUTER / 2), material: 'wood' });
     layers.push({ rect: side.rectD(G.x0 - OUTER / 2, G.x1 + OUTER / 2, G.d0 - OUTER / 2, G.d1 + OUTER / 2), material: 'concrete', look: 'garage.floor' });
   }

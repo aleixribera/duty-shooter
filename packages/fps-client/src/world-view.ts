@@ -1,6 +1,6 @@
 import type { AmbientSource } from './map-sound';
 import type { ChargeSite, Material, Solid, TerrainData, Vec3, Zone } from '@duty-shooter/fps-core';
-import { abs, attribute, clamp, color, float, fract, fwidth, length, max, min, mix, normalWorld, positionWorld, positionWorldDirection, pow, select, smoothstep, uniform, uv } from 'three/tsl';
+import { abs, attribute, clamp, color, dot, float, fract, fwidth, length, max, min, mix, normalView, normalWorld, normalize, positionView, positionWorld, positionWorldDirection, pow, select, smoothstep, uniform, uv } from 'three/tsl';
 import { Vector2 } from 'three/webgpu';
 import {
   AdditiveBlending,
@@ -8,7 +8,10 @@ import {
   BoxGeometry,
   BufferAttribute,
   BufferGeometry,
+  CylinderGeometry,
   DataTexture,
+  DoubleSide,
+  type Camera,
   type Texture,
   Color,
   DirectionalLight,
@@ -365,6 +368,204 @@ function lampLightPools(lamps: readonly Lamp[]): InstancedMesh | null {
   return mesh;
 }
 
+/**
+ * Soft additive luminaire halos and faint downward volumetric light-cones under elevated lamps
+ * so warm floor pools visibly connect to their glowing fixtures (2 static instanced draw calls total).
+ */
+function lampLightBeams(lamps: readonly Lamp[]): InstancedMesh[] {
+  const elevated = lamps.filter((l) => l.position[1] >= 2.2);
+  if (elevated.length === 0) return [];
+  const out: InstancedMesh[] = [];
+  const m = new Matrix4();
+  const pos = new Vector3();
+  const q = new Quaternion();
+  const sc = new Vector3();
+
+  // 1. Soft spherical luminaire halo directly around the glowing lamp glass (view-dot radial falloff = no hard edges).
+  const haloGeom = new SphereGeometry(1, 10, 8);
+  const haloColors = new Float32Array(elevated.length * 3);
+  const haloColorAttr = new InstancedBufferAttribute(haloColors, 3);
+  haloGeom.setAttribute('haloColor', haloColorAttr);
+  const haloMat = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: AdditiveBlending });
+  const viewDir = normalize(positionView).negate();
+  const core = pow(clamp(dot(normalView, viewDir), float(0), float(1)), float(2.6));
+  haloMat.colorNode = attribute<'vec3'>('haloColor', 'vec3').mul(core);
+  haloMat.opacityNode = core;
+  const haloMesh = new InstancedMesh(haloGeom, haloMat, elevated.length);
+  haloMesh.name = 'lamp-halos';
+  haloMesh.castShadow = false;
+  haloMesh.receiveShadow = false;
+  haloMesh.renderOrder = 2;
+
+  // 2. Soft open-ended volumetric light cone descending from the luminaire toward the ground pool.
+  const coneGeom = new CylinderGeometry(0.16, 1.0, 1.0, 14, 1, true);
+  // Shift top of cone to y = 0, descending to y = -1.
+  coneGeom.translate(0, -0.5, 0);
+  const coneColors = new Float32Array(elevated.length * 3);
+  const coneColorAttr = new InstancedBufferAttribute(coneColors, 3);
+  coneGeom.setAttribute('coneColor', coneColorAttr);
+  const coneMat = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: AdditiveBlending, side: DoubleSide });
+  const v = uv().y;
+  const verticalFade = pow(v, float(1.75)).mul(smoothstep(float(1.0), float(0.84), v));
+  const edgeFade = pow(abs(dot(normalView, viewDir)), float(1.55));
+  const beamAlpha = verticalFade.mul(edgeFade);
+  coneMat.colorNode = attribute<'vec3'>('coneColor', 'vec3').mul(beamAlpha);
+  coneMat.opacityNode = beamAlpha;
+  const coneMesh = new InstancedMesh(coneGeom, coneMat, elevated.length);
+  coneMesh.name = 'lamp-cones';
+  coneMesh.castShadow = false;
+  coneMesh.receiveShadow = false;
+  coneMesh.renderOrder = 2;
+
+  for (let i = 0; i < elevated.length; i++) {
+    const l = elevated[i]!;
+    const headY = l.position[1] + 0.24;
+    const strength = Math.min(1, Math.max(0.35, l.intensity / 34));
+    const haloR = 0.55 + strength * 0.45;
+    pos.set(l.position[0], headY, l.position[2]);
+    sc.set(haloR, haloR, haloR);
+    haloMesh.setMatrixAt(i, m.compose(pos, q, sc));
+    const hGain = 0.62 * strength;
+    haloColors[i * 3] = l.color[0] * hGain;
+    haloColors[i * 3 + 1] = l.color[1] * hGain;
+    haloColors[i * 3 + 2] = l.color[2] * hGain;
+
+    const coneH = Math.min(headY - 0.05, 5.8);
+    const coneR = Math.min(3.6, coneH * 0.44);
+    pos.set(l.position[0], headY - 0.04, l.position[2]);
+    sc.set(coneR, coneH, coneR);
+    coneMesh.setMatrixAt(i, m.compose(pos, q, sc));
+    const cGain = 0.14 * strength;
+    coneColors[i * 3] = l.color[0] * cGain;
+    coneColors[i * 3 + 1] = l.color[1] * cGain;
+    coneColors[i * 3 + 2] = l.color[2] * cGain;
+  }
+
+  for (const [mesh, attr] of [[haloMesh, haloColorAttr], [coneMesh, coneColorAttr]] as const) {
+    mesh.instanceMatrix.needsUpdate = true;
+    attr.needsUpdate = true;
+    mesh.matrixAutoUpdate = false;
+    mesh.updateMatrix();
+    mesh.computeBoundingSphere();
+    out.push(mesh);
+  }
+  return out;
+}
+
+/**
+ * Low-cost static instanced grass-tuft clusters hugging fence posts and concrete house plinths
+ * on arena maps with grass lawns (1 draw call, ~1k tris, zero extra network assets).
+ */
+function lawnEdgeTufts(layout: SurfaceLayout, solids: readonly Solid[]): InstancedMesh | null {
+  const lawnFaces = layout.faces.filter((f) => f.normal[1] > 0.99 && layout.finishes[f.finish]?.family === 'grass');
+  if (lawnFaces.length === 0) return null;
+  const lawnRects = lawnFaces.map((f) => {
+    const x0 = Math.min(f.origin[0], f.origin[0] + f.u[0] + f.v[0]);
+    const x1 = Math.max(f.origin[0], f.origin[0] + f.u[0] + f.v[0]);
+    const z0 = Math.min(f.origin[2], f.origin[2] + f.u[2] + f.v[2]);
+    const z1 = Math.max(f.origin[2], f.origin[2] + f.u[2] + f.v[2]);
+    return { x0, x1, z0, z1, y: f.origin[1] };
+  });
+  const onLawn = (x: number, z: number): number | null => {
+    for (const r of lawnRects) {
+      if (x >= r.x0 + 0.1 && x <= r.x1 - 0.1 && z >= r.z0 + 0.1 && z <= r.z1 - 0.1) return r.y;
+    }
+    return null;
+  };
+  const blocked = (x: number, z: number, y: number): boolean =>
+    solids.some((s) => s.max[1] > y + 0.04 && x > s.min[0] - 0.16 && x < s.max[0] + 0.16 && z > s.min[2] - 0.16 && z < s.max[2] + 0.16);
+
+  // Collect exterior vertical wall/fence faces touching ground level.
+  const wallFeet = layout.faces.filter((f) => {
+    if (Math.abs(f.normal[1]) > 0.15 || f.decoration >= 0) return false;
+    const ys = [f.origin[1], f.origin[1] + f.u[1], f.origin[1] + f.v[1], f.origin[1] + f.u[1] + f.v[1]];
+    return Math.min(...ys) <= 0.15 && Math.max(...ys) >= 0.7;
+  });
+  if (wallFeet.length === 0) return null;
+
+  let seed = 4159;
+  const rnd = () => {
+    seed = (seed + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(seed ^ (seed >>> 15), seed | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+
+  const placements: { x: number; y: number; z: number; yaw: number; sx: number; sy: number; shade: number }[] = [];
+  for (const f of wallFeet) {
+    const along = Math.abs(f.u[1]) < Math.abs(f.v[1]) ? f.u : f.v;
+    const len = Math.hypot(along[0], along[2]);
+    if (len < 0.6) continue;
+    const step = 1.65;
+    for (let d = 0.4 + rnd() * 0.6; d < len - 0.3 && placements.length < 220; d += step + rnd() * 1.1) {
+      const k = d / len;
+      const off = 0.2 + rnd() * 0.22;
+      const px = f.origin[0] + along[0] * k + f.normal[0] * off;
+      const pz = f.origin[2] + along[2] * k + f.normal[2] * off;
+      const py = onLawn(px, pz);
+      if (py === null || blocked(px, pz, py)) continue;
+      placements.push({ x: px, y: py, z: pz, yaw: rnd() * Math.PI * 2, sx: 0.75 + rnd() * 0.55, sy: 0.65 + rnd() * 0.55, shade: 0.76 + rnd() * 0.34 });
+    }
+  }
+  if (placements.length === 0) return null;
+
+  // Crossed 3-blade tuft cluster (6 triangles per tuft).
+  const posArr: number[] = [];
+  const normArr: number[] = [];
+  const idxArr: number[] = [];
+  for (let b = 0; b < 3; b++) {
+    const a = (b / 3) * Math.PI + 0.25;
+    const c = Math.cos(a) * 0.16;
+    const s = Math.sin(a) * 0.16;
+    const tipX = Math.cos(a + 0.4) * 0.04;
+    const tipZ = Math.sin(a + 0.4) * 0.04;
+    const h = 0.22 + (b % 2) * 0.06;
+    const v0 = posArr.length / 3;
+    posArr.push(-c, 0, -s, c, 0, s, tipX, h, tipZ);
+    normArr.push(0, 1, 0, 0, 1, 0, 0, 1, 0);
+    idxArr.push(v0, v0 + 1, v0 + 2);
+  }
+  const geom = new BufferGeometry();
+  geom.setAttribute('position', new BufferAttribute(new Float32Array(posArr), 3));
+  geom.setAttribute('normal', new BufferAttribute(new Float32Array(normArr), 3));
+  geom.setIndex(idxArr);
+  const colors = new Float32Array(placements.length * 3);
+  const tintAttr = new InstancedBufferAttribute(colors, 3);
+  geom.setAttribute('tuftTint', tintAttr);
+  const mat = new MeshStandardNodeMaterial({ roughness: 0.94, metalness: 0, side: DoubleSide });
+  mat.colorNode = attribute<'vec3'>('tuftTint', 'vec3');
+  const mesh = new InstancedMesh(geom, mat, placements.length);
+  mesh.name = 'lawn-edge-tufts';
+  mesh.castShadow = false;
+  mesh.receiveShadow = true;
+
+  const baseCol = new Color(0x697044);
+  const dryCol = new Color(0x93865c);
+  const tmpCol = new Color();
+  const m = new Matrix4();
+  const p = new Vector3();
+  const q = new Quaternion();
+  const sc = new Vector3();
+  const upAxis = new Vector3(0, 1, 0);
+  for (let i = 0; i < placements.length; i++) {
+    const t = placements[i]!;
+    p.set(t.x, t.y - 0.01, t.z);
+    q.setFromAxisAngle(upAxis, t.yaw);
+    sc.set(t.sx, t.sy, t.sx);
+    mesh.setMatrixAt(i, m.compose(p, q, sc));
+    tmpCol.copy(baseCol).lerp(dryCol, (i % 5) / 6).multiplyScalar(t.shade);
+    colors[i * 3] = tmpCol.r;
+    colors[i * 3 + 1] = tmpCol.g;
+    colors[i * 3 + 2] = tmpCol.b;
+  }
+  mesh.instanceMatrix.needsUpdate = true;
+  tintAttr.needsUpdate = true;
+  mesh.matrixAutoUpdate = false;
+  mesh.updateMatrix();
+  mesh.computeBoundingSphere();
+  return mesh;
+}
+
 function labelMesh(label: WorldLabel): Mesh {
   const { canvas, ctx } = makeCpuCanvas(64, 128);
   const font = 96;
@@ -670,6 +871,11 @@ export class WorldView {
     if (content.lamps && content.lamps.length > 0) {
       const pools = lampLightPools(content.lamps);
       if (pools) this.#root.add(pools);
+      for (const beam of lampLightBeams(content.lamps)) this.#root.add(beam);
+    }
+    if (!content.terrain) {
+      const tufts = lawnEdgeTufts(layout, content.solids);
+      if (tufts) this.#root.add(tufts);
     }
     const dust = dustMotes(content.indoorZones, this.probes);
     if (dust) this.#root.add(dust);
@@ -844,8 +1050,8 @@ export class WorldView {
    * place followed. A frame can follow two places (you, then whom you watch),
    * and refilling for each in turn would upload every plant every frame.
    */
-  frame(): void {
-    if (this.#plantsAt) this.#plants?.update(this.#plantsAt);
+  frame(camera: Camera | null = null): void {
+    if (this.#plantsAt) this.#plants?.update(this.#plantsAt, camera);
   }
 
   /** For the warm-up frame: every plant that casts a shadow and every surface block on show. Returns what puts them back. */

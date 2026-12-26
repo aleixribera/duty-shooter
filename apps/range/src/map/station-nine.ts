@@ -147,6 +147,7 @@ const FINISHES: Readonly<Record<string, Finish>> = {
   'road.drift': { family: 'sand', color: 0xc6ac84, accent: 0xae946e },
   'road.gravel': { family: 'gravel', color: 0x8f8373 },
   'road.curb': { family: 'concrete', color: 0xaba292, accent: 0x8f8779 },
+  'road.curb.cap': { family: 'concrete', color: 0xc2b9a8, accent: 0xa69e8e },
   pad: { family: 'concrete', color: 0xbdb5a6, accent: 0x9e968a },
   revetment: { family: 'concrete', color: 0xc2b7a4, accent: 0xa2988a },
   bunker: { family: 'concrete', color: 0xaea697, accent: 0x8f887c },
@@ -161,10 +162,12 @@ const FINISHES: Readonly<Record<string, Finish>> = {
   'house.floor': { family: 'concrete', color: 0x8f897f, accent: 0x7a746b },
   dock: { family: 'concrete', color: 0xb3ab9c, accent: 0x958e81 },
   'dock.top': { family: 'concrete', color: 0xa69e90, accent: 0x8a8377 },
+  'dock.cap': { family: 'concrete', color: 0xc4bca9, accent: 0xa59d8d },
   steel: { family: 'paint', color: 0x3e4143 },
   conduit: { family: 'paint', color: 0x484d50, roughness: 0.46, metalness: 0.5 },
   vent: { family: 'louvre', color: 0x595e5a },
   hazard: { family: 'paint', color: 0xdfae2e },
+  'hazard.wear': { family: 'paint', color: 0x34312d, roughness: 0.85 },
   tower: { family: 'paint', color: 0xc4522f },
   'tower.deck': { family: 'sheetMetal', color: 0x6e6a65 },
   ladder: { family: 'paint', color: 0xcfcabd },
@@ -395,15 +398,35 @@ function buildGround(b: Builder): void {
         }
       }
     } else if (look === 'road.gravel' && rect.z0 < 8.5) {
-      // Low weathered precast roadside wheel-stop curbs along the north gravel shoulder (mirrored east to west, visual-only within 5 cm).
+      // Beveled/chamfered precast concrete roadside wheel-stop curbs + grit shoulder transition strips (mirrored east to west, visual-only within 5 cm).
       for (const s of [-1, 1] as const) {
         for (const [d0, d1] of [[4.0, 6.4], [14.6, 17.0], [29.0, 31.4]] as const) {
           const [a, c] = span(s, d0, d1);
           const x0 = Math.max(rect.x0, a);
           const x1 = Math.min(rect.x1, c);
           if (x1 - x0 > 0.4) {
-            b.decorateBox(tile, [x0, 0.002, 8.16], [x1, 0.046, 8.42], 'road.curb');
+            b.decorateBox(tile, [x0, 0.002, 8.16], [x1, 0.032, 8.42], 'road.curb');
+            b.decorateBox(tile, [x0 + 0.03, 0.032, 8.20], [x1 - 0.03, 0.048, 8.38], 'road.curb.cap');
           }
+        }
+        // Graded sand-grit transition patches softening the outer north gravel-to-sand shoulder line.
+        for (const [d0, d1] of [[0.8, 3.6], [8.0, 12.8], [19.2, 24.4], [32.6, 37.8]] as const) {
+          const [a, c] = span(s, d0, d1);
+          const x0 = Math.max(rect.x0, a);
+          const x1 = Math.min(rect.x1, c);
+          if (x1 - x0 > 0.3) b.decorateBox(tile, [x0, 0.002, 8.0], [x1, 0.009, 8.18], 'road.drift');
+        }
+      }
+    } else if (look === 'road.gravel' && rect.z1 > 11.5 && rect.z1 - rect.z0 >= 0.16) {
+      // South shoulder grit-to-sand transition patches (outside the loading dock concrete pad, clamped strictly within rect).
+      const z0 = Math.max(rect.z0, rect.z1 - 0.16);
+      const z1 = rect.z1;
+      for (const s of [-1, 1] as const) {
+        for (const [d0, d1] of [[15.2, 20.5], [24.0, 29.5], [32.5, 38.0]] as const) {
+          const [a, c] = span(s, d0, d1);
+          const x0 = Math.max(rect.x0, a);
+          const x1 = Math.min(rect.x1, c);
+          if (x1 - x0 > 0.3) b.decorateBox(tile, [x0, 0.002, z0], [x1, 0.009, z1], 'road.drift');
         }
       }
     }
@@ -497,9 +520,13 @@ function buildTrench(b: Builder): void {
     b.add([x0 - t, bottom, z0], [x0, 0, z1], 'concrete', { look: LINING });
     b.add([x1, bottom, z0], [x1 + t, 0, z1], 'concrete', { look: LINING });
     const bed = b.add([x0, bottom, z0], [x1, floor, z1], 'concrete', { look: { side: 'trench', top: 'trench.floor' } });
-    // Hazard paint along the lips, and the cable runs along the floor.
+    // Hazard paint along the lips with weathered dark wear striping, and the cable runs along the floor.
     b.decorateBox(north, [x0 - t, -0.01, z0 - t], [x1 + t, 0.01, z0 - t + 0.12], 'hazard');
     b.decorateBox(south, [x0 - t, -0.01, z1 + t - 0.12], [x1 + t, 0.01, z1 + t], 'hazard');
+    for (let hx = x0 + 0.4; hx < x1 - 0.4; hx += 1.4) {
+      b.decorateBox(north, [hx, 0.009, z0 - t + 0.008], [hx + 0.42, 0.014, z0 - t + 0.112], 'hazard.wear');
+      b.decorateBox(south, [hx, 0.009, z1 + t - 0.112], [hx + 0.42, 0.014, z1 + t - 0.008], 'hazard.wear');
+    }
     for (const z of [z0 + 0.35, z0 + 0.6, z1 - 0.45]) b.decorateBox(bed, [x0, floor - 0.01, z - 0.06], [x1, floor + 0.04, z + 0.06], 'cable');
   }
 }
@@ -658,10 +685,22 @@ function buildDocks(b: Builder): void {
   for (const s of [-1, 1] as const) {
     const [x0, x1] = span(s, DOCK.x0, DOCK.x1);
     const deck = block(b, x0, x1, z0, z1, top, 'concrete', { side: 'dock', top: 'dock.top', bottom: 'dock', edge: 'dock' });
-    // Hazard paint along the edge over the gap, rubber bumpers on its face.
+    // Hazard paint + worn alternating safety striping along the gap lip, rubber bumpers on its face, and beveled concrete curb caps along the platform edges.
     const lip = s > 0 ? x0 : x1;
     const inward = s > 0 ? 1 : -1;
-    b.decorateBox(deck, [Math.min(lip, lip + inward * 0.15), top - 0.01, z0], [Math.max(lip, lip + inward * 0.15), top + 0.01, z1], 'hazard');
+    const h0 = Math.min(lip, lip + inward * 0.16);
+    const h1 = Math.max(lip, lip + inward * 0.16);
+    b.decorateBox(deck, [h0, top - 0.01, z0], [h1, top + 0.012, z1], 'hazard');
+    for (let hz = z0 + 0.32; hz < z1 - 0.32; hz += 0.96) {
+      b.decorateBox(deck, [h0 + 0.008, top + 0.011, hz], [h1 - 0.008, top + 0.016, hz + 0.34], 'hazard.wear');
+    }
+    // Two-step beveled/chamfered concrete coping caps along the north and south platform edges (within 4 cm of the dock solid).
+    const capX0 = s > 0 ? x0 + 0.16 : x0;
+    const capX1 = s > 0 ? x1 : x1 - 0.16;
+    b.decorateBox(deck, [capX0, top - 0.08, z0 - 0.032], [capX1, top + 0.012, z0 + 0.14], 'road.curb');
+    b.decorateBox(deck, [capX0 + 0.02, top + 0.012, z0 - 0.016], [capX1 - 0.02, top + 0.034, z0 + 0.12], 'dock.cap');
+    b.decorateBox(deck, [capX0, top - 0.08, z1 - 0.14], [capX1, top + 0.012, z1 + 0.032], 'road.curb');
+    b.decorateBox(deck, [capX0 + 0.02, top + 0.012, z1 - 0.12], [capX1 - 0.02, top + 0.034, z1 + 0.016], 'dock.cap');
     for (const z of [z0 + 1.2, (z0 + z1) / 2, z1 - 1.2]) b.decorateBox(deck, [Math.min(lip, lip - inward * 0.04), 0.5, z - 0.25], [Math.max(lip, lip - inward * 0.04), 1.1, z + 0.25], 'tyre');
     const [from, to] = [s * DOCK.stairs[0], s * DOCK.stairs[1]];
     b.paint({ side: 'dock', top: 'dock.top' }, () => b.stairs({ along: 'x', from, to, across: DOCK.stairsZ, bottom: 0, top, material: 'concrete', maxRise: 0.4 }));

@@ -1057,7 +1057,7 @@ export class Game {
     this.#updateHud(dt, eye, forward);
     if (render && !this.#holding) {
       const warm = this.#warmUp;
-      this.#worldView.frame();
+      this.#worldView.frame(this.#camera.camera);
       const restore = warm ? warm.show() : [];
       this.#worldView.lightMoving();
       this.#pipeline.render();

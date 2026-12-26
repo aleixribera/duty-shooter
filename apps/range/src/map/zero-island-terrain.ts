@@ -216,14 +216,64 @@ function mesaRise(m: number): number {
   return 17;
 }
 
-/** The massif's own height `r` metres from the peak, or null past its foot. */
-function massif(r: number, around: number): number {
+/** Asymmetric alpine ridge spurs radiating from the Summit: unit direction (ax, az), sharpness, and strength. */
+const SUMMIT_SPURS: readonly (readonly [number, number, number, number])[] = [
+  [0.65, 0.76, 2.3, 1.0],
+  [0.34, -0.94, 2.9, 0.85],
+  [-0.88, 0.47, 2.2, 0.78],
+  [-0.68, -0.73, 2.7, 0.72],
+];
+
+/** Radial ridge-line strength (0..1) from exact unit vector arithmetic (no trig). */
+function summitSpur(ux: number, uz: number): number {
+  let best = 0;
+  for (const [ax, az, sharp, strength] of SUMMIT_SPURS) {
+    const along = ux * ax + uz * az;
+    const perp = Math.abs(ux * -az + uz * ax);
+    const s = Math.max(0, 1 - perp * sharp) * smooth((along + 0.15) / 0.5);
+    const v = s * s * strength;
+    if (v > best) best = v;
+  }
+  return best;
+}
+
+/** The massif's own height at (x, z): asymmetric craggy ridges, stepped cliff facets, and radial ridge-line noise. */
+function massif(x: number, z: number, around: number): number {
   const s = SUMMIT;
+  const dx = x - s.x;
+  const dz = z - s.z;
+  const raw = Math.sqrt(dx * dx + dz * dz);
+  if (raw >= 455) return around;
+  const inv = raw > 1e-4 ? 1 / raw : 0;
+  const ux = raw > 1e-4 ? dx * inv : 1;
+  const uz = raw > 1e-4 ? dz * inv : 0;
+  const spur = summitSpur(ux, uz);
+  // Push spurs outward and carve shallow gullies between them inside the cliff apron, without ever shrinking the unwalkable cliff ring inside SUMMIT_RADIUS.
+  const cragMask = smooth((148 - raw) / 36);
+  const cragWarp = Math.min(2, -16 * spur + 6.5 * noise(x, z, 42, 19) + 3 * noise(x, z, 19, 20)) * cragMask;
+  const r = raw + 7 * noise(x, z, 80, 18) + cragWarp;
   if (r >= 430) return around;
   if (r >= 230) return mix(46, around, smooth((r - 230) / 200));
   if (r >= s.cliffFoot) return mix(52, 46, (r - s.cliffFoot) / (230 - s.cliffFoot));
-  if (r >= s.cliffTop) return mix(100, 52, (r - s.cliffTop) / (s.cliffFoot - s.cliffTop));
-  return mix(s.height, 100, r / s.cliffTop);
+  if (r >= s.cliffTop) {
+    const k = (r - s.cliffTop) / (s.cliffFoot - s.cliffTop);
+    const rib = (1 - Math.abs(noise(x, z, 22, 25))) * 4.5 * smooth(1 - Math.abs(k - 0.5) * 2);
+    return mix(100, 52, k) + rib;
+  }
+  // Above the cliff rim: twin asymmetric alpine peaks, stepped headwall benches, and sharp radial ridge crests.
+  const t = Math.max(0, 1 - r / s.cliffTop);
+  const tiers = t * 3.2;
+  const ti = Math.floor(tiers);
+  const tf = tiers - ti;
+  const stepped = (ti + smooth((tf - 0.18) / 0.64)) / 3.2;
+  const rimFade = smooth((s.cliffTop - r) / 18);
+  const rMain = distance(x, z, s.x - 8, s.z - 9);
+  const rSub = distance(x, z, s.x + 21, s.z + 17);
+  const mainPeak = 18 * smooth(1 - rMain / 68);
+  const subPeak = 11 * smooth(1 - rSub / 50);
+  const ridgeNoise = (1 - Math.abs(noise(x, z, 34, 23))) * 10 + (1 - Math.abs(noise(x, z, 15, 24))) * 4.5;
+  const spurLift = spur * 14 * smooth(1 - r / 96);
+  return mix(100, s.height - 8, mix(t, stepped, 0.48)) + rimFade * (mainPeak + subPeak + spurLift + ridgeNoise - 11);
 }
 
 /** The ground before routes, rivers and the shore. */
@@ -247,7 +297,7 @@ function inland(x: number, z: number): number {
     }
   }
   // Frostbite.
-  return massif(distance(x, z, SUMMIT.x, SUMMIT.z) + 7 * noise(x, z, 80, 18), y);
+  return massif(x, z, y);
 }
 
 /** A line cut into the ground at a steady grade: a railway, a road, a trail, or a stream's bed. */

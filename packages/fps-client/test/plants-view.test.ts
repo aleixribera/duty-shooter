@@ -165,4 +165,21 @@ describe('plants view: tiled static chunks', () => {
     rock.collectWarmup(warmup as never);
     expect(warmup.length).toBe(rock.meshes.length);
   });
+
+  it('skips off-frustum tiles beyond shadow reach while keeping nearby shadow casters', async () => {
+    const { Frustum, Matrix4, PerspectiveCamera } = await import('three/webgpu');
+    const rock = new TiledKindView({ asset: 'rock-a', lod: 'rock-a-lod', near: 20, far: 400, thin: false, sway: 0, instances: row(40, 10) }, triangle, () => new MeshBasicNodeMaterial());
+    // Camera at origin looking toward -X (away from the +X row of rocks).
+    const cam = new PerspectiveCamera(60, 16 / 9, 0.1, 1000);
+    cam.position.set(0, 2, 0);
+    cam.lookAt(-100, 2, 0);
+    cam.updateMatrixWorld();
+    const frustum = new Frustum().setFromProjectionMatrix(new Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+    rock.update(0, 2, 0, 1);
+    const drawnAll = rock.drawn;
+    rock.update(0, 2, 0, 1, frustum);
+    const drawnCulled = rock.drawn;
+    expect(drawnCulled).toBeLessThan(drawnAll);
+    expect(drawnCulled).toBeGreaterThan(0);
+  });
 });

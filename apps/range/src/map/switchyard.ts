@@ -118,8 +118,8 @@ const FINISHES: Readonly<Record<string, Finish>> = {
   'car.brown': { family: 'sheetMetal', color: 0x5e4535 },
   'car.teal': { family: 'sheetMetal', color: 0x3f6563 },
   'car.grey': { family: 'sheetMetal', color: 0x80868a },
-  'tank.black': { family: 'paint', color: 0x2b2c2e },
-  'tank.silver': { family: 'sheetMetal', color: 0xb9bec1 },
+  'tank.black': { family: 'sheetMetal', color: 0x464c54, roughness: 0.36, metalness: 0.52 },
+  'tank.silver': { family: 'sheetMetal', color: 0xb9bec1, roughness: 0.34, metalness: 0.58 },
   container: { family: 'sheetMetal', color: 0x2f5d86 },
   'container.red': { family: 'sheetMetal', color: 0x8e3326 },
   'container.green': { family: 'sheetMetal', color: 0x3d6b4a },
@@ -1097,7 +1097,7 @@ function flyThrough(): CameraKey[] {
 /** Stenciled hazmat UN ID markings on both sides of the two tank cars. */
 function tankCarStencils(): Stencil[] {
   const specs = [
-    { mid: -8, z: TRACKS.rowA, ink: 0xe6e1d5, on: 0x2b2c2e, code: 'UN 1203', sub: 'FLAMMABLE', seed: 1203 },
+    { mid: -8, z: TRACKS.rowA, ink: 0xe6e1d5, on: 0x464c54, code: 'UN 1203', sub: 'FLAMMABLE', seed: 1203 },
     { mid: 11, z: TRACKS.rowB, ink: 0xe6e1d5, on: 0x45494d, code: 'UN 1993', sub: 'DOT-111A', seed: 1993 },
   ] as const;
   const out: Stencil[] = [];
