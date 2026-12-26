@@ -12,7 +12,7 @@ function soldierAt(id: string, x: number, z: number, more: Partial<PlayerOutput>
   return { id, team: 0, kind: 'player', alive: true, position: [x, 0, z], velocity: [0, 0, 0], yaw: 0, pitch: 0, stance: 'stand', movement: 'walk', eyeHeight: 1.6, weapon: { id: 'm4a1', action: 'ready', actionTime: 0, ads: 0, reload: null }, grenade: null, ...more } as unknown as PlayerOutput;
 }
 
-/** What the scene draws: each visible mesh is a draw call (an instanced one draws all its instances), and its triangles. */
+/** What the scene draws for soldier bodies: each visible mesh is a draw call (an instanced one draws all its instances), and its triangles. Excludes the shared ground contact-shadow layer. */
 function drawn(scene: Scene) {
   let draws = 0;
   let triangles = 0;
@@ -20,7 +20,7 @@ function drawn(scene: Scene) {
   scene.updateMatrixWorld(true);
   scene.traverseVisible((o: Object3D) => {
     const mesh = o as Mesh;
-    if (!mesh.isMesh) return;
+    if (!mesh.isMesh || mesh.name === 'soldier-contact-shadows') return;
     const instances = (mesh as unknown as InstancedMesh).isInstancedMesh ? (mesh as unknown as InstancedMesh).count : 1;
     if (instances === 0) return;
     draws++;
@@ -29,6 +29,10 @@ function drawn(scene: Scene) {
   });
   return { draws, triangles, shadowCasters };
 }
+
+/** Far-soldier instanced stand-in meshes, excluding the shared ground contact-shadow mesh. */
+const farInstanced = (scene: Scene) =>
+  scene.getObjectsByProperty('isInstancedMesh', true).filter((o) => o.name !== 'soldier-contact-shadows');
 
 /** The soldier's left hip, which swings with the stride. */
 const hipOf = (scene: Scene, nth = 0) => scene.getObjectsByProperty('name', 'hipL')[nth]!;
@@ -95,7 +99,7 @@ describe('soldier levels (ticket 10): full near, cheap animated mid, instanced f
     expect(scene.getObjectsByProperty('isSkinnedMesh', true).filter((o) => o.visible && o.parent?.visible)).toHaveLength(0);
     at(10);
     expect(drawn(scene)).toMatchObject({ draws: 1, shadowCasters: 1 });
-    expect(scene.getObjectsByProperty('isInstancedMesh', true).filter((o) => (o as InstancedMesh).count > 0 && o.visible)).toHaveLength(0);
+    expect(farInstanced(scene).filter((o) => (o as InstancedMesh).count > 0 && o.visible)).toHaveLength(0);
     at(SOLDIER_LEVELS.far + 50);
     expect(drawn(scene)).toMatchObject({ draws: 1, shadowCasters: 0 });
     view.dispose();
@@ -108,7 +112,7 @@ describe('soldier levels (ticket 10): full near, cheap animated mid, instanced f
     const levels: number[] = [];
     for (let i = 0; i < 20; i++) {
       view.update([soldierAt('a', 0, line + (i % 2 ? 1 : -1))], 1 / 60, undefined, VIEWER);
-      levels.push(scene.getObjectsByProperty('isInstancedMesh', true).some((o) => (o as InstancedMesh).count > 0 && o.visible) ? 1 : 0);
+      levels.push(farInstanced(scene).some((o) => (o as InstancedMesh).count > 0 && o.visible) ? 1 : 0);
     }
     expect(new Set(levels).size).toBe(1);
     view.dispose();
@@ -127,9 +131,9 @@ describe('soldier levels (ticket 10): full near, cheap animated mid, instanced f
     const view = new PlayersView(scene, createWorld([]), null);
     const camera = new PerspectiveCamera();
     const hide = view.showSamples(camera);
-    expect(scene.getObjectsByProperty('isInstancedMesh', true).filter((o) => o.visible)).toHaveLength(1);
+    expect(farInstanced(scene).filter((o) => o.visible)).toHaveLength(1);
     hide();
-    expect(scene.getObjectsByProperty('isInstancedMesh', true)).toHaveLength(0);
+    expect(farInstanced(scene)).toHaveLength(0);
     view.dispose();
   });
 

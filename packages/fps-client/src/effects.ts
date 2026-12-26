@@ -184,9 +184,6 @@ function particleMaterial(kind: Kind, clearSight = false): MeshBasicNodeMaterial
   const data = attribute<'vec4'>('pData', 'vec4');
   const tint = attribute<'vec3'>('pColor', 'vec3') as unknown as N3;
   const seed = attribute<'float'>('pSeed', 'float');
-  // Smoke, dust and chips take the sky's light scaled to the light round them: under a roof, a dark room's, not the open sky's
-  // (review 2026-11-12d: muzzle smoke indoors was a pale blue cloud in a dim beige room).
-  const around = attribute<'vec3'>('pAmbient', 'vec3') as unknown as N3;
   const alpha = data.x;
   const roll = data.y;
   const age = data.z;
@@ -199,6 +196,9 @@ function particleMaterial(kind: Kind, clearSight = false): MeshBasicNodeMaterial
   const soft = clamp(viewportLinearDepth.sub(linearDepth()).mul(cameraFar.sub(cameraNear)).div(SOFT), 0, 1);
 
   if (kind === 'puff') {
+    // Smoke and dust take the sky's light scaled to the light round them: under a roof, a dark room's, not the open sky's
+    // (review 2026-11-12d: muzzle smoke indoors was a pale blue cloud in a dim beige room).
+    const around = attribute<'vec3'>('pAmbient', 'vec3') as unknown as N3;
     // A ball's normal, roughened by the billows, in view space (the quad is rolled, so the normal is rolled back).
     const c = cos(roll);
     const s = sin(roll);
@@ -221,6 +221,7 @@ function particleMaterial(kind: Kind, clearSight = false): MeshBasicNodeMaterial
       material.opacityNode = opacity.mul(mix(float(1), sightline(), near));
     } else material.opacityNode = opacity;
   } else if (kind === 'chip') {
+    const around = attribute<'vec3'>('pAmbient', 'vec3') as unknown as N3;
     const ambient = horizonColor.add(skyZenith).mul(0.5).mul(sun.mul(0.3).add(0.7)).mul(around);
     // Two faces: one side of the shard catches the light and the other is in its own shade, and the tumble turns which
     // face is lit, so a chip glints as it spins instead of lying flat and even as a card.
@@ -257,7 +258,7 @@ class ParticleLayer {
   readonly #data: InstancedBufferAttribute;
   readonly #color: InstancedBufferAttribute;
   readonly #seed: InstancedBufferAttribute;
-  readonly #ambient: InstancedBufferAttribute;
+  readonly #ambient: InstancedBufferAttribute | null;
   readonly #particles: Particle[] = [];
   /** The baked light probes, for the light round a puff or chip where it is born; null on a map without them. */
   probes: ProbeField | null = null;
@@ -279,12 +280,16 @@ class ParticleLayer {
     this.#data = new InstancedBufferAttribute(new Float32Array(max * 4), 4);
     this.#color = new InstancedBufferAttribute(new Float32Array(max * 3), 3);
     this.#seed = new InstancedBufferAttribute(new Float32Array(max), 1);
-    this.#ambient = new InstancedBufferAttribute(new Float32Array(max * 3).fill(1), 3);
-    for (const a of [this.#data, this.#color, this.#seed, this.#ambient]) a.setUsage(DynamicDrawUsage);
+    const probeLit = kind === 'puff' || kind === 'chip';
+    this.#ambient = probeLit ? new InstancedBufferAttribute(new Float32Array(max * 3).fill(1), 3) : null;
+    for (const a of [this.#data, this.#color, this.#seed]) a.setUsage(DynamicDrawUsage);
     geometry.setAttribute('pData', this.#data);
     geometry.setAttribute('pColor', this.#color);
     geometry.setAttribute('pSeed', this.#seed);
-    geometry.setAttribute('pAmbient', this.#ambient);
+    if (this.#ambient) {
+      this.#ambient.setUsage(DynamicDrawUsage);
+      geometry.setAttribute('pAmbient', this.#ambient);
+    }
     this.mesh = new InstancedMesh(geometry, particleMaterial(kind, options.clearSight === true), max);
     this.mesh.instanceMatrix.setUsage(DynamicDrawUsage);
     this.mesh.count = 0;
@@ -380,7 +385,7 @@ class ParticleLayer {
       this.#data.setXYZW(i, q.alpha * fade, roll, t, q.sun);
       this.#color.setXYZ(i, q.color.r, q.color.g, q.color.b);
       this.#seed.setX(i, q.seed);
-      this.#ambient.setXYZ(i, q.ambient[0], q.ambient[1], q.ambient[2]);
+      this.#ambient?.setXYZ(i, q.ambient[0], q.ambient[1], q.ambient[2]);
     }
     this.mesh.count = list.length;
     this.mesh.visible = true;
@@ -388,7 +393,7 @@ class ParticleLayer {
     this.#data.needsUpdate = true;
     this.#color.needsUpdate = true;
     this.#seed.needsUpdate = true;
-    this.#ambient.needsUpdate = true;
+    if (this.#ambient) this.#ambient.needsUpdate = true;
   }
 
   dispose(): void {
