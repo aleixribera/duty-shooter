@@ -1,5 +1,5 @@
-import { STATS, WEAPON_IDS, isShellReload, type OpticId, type WeaponId, type WeaponRow } from '@duty-shooter/fps-core';
-import { DirectionalLight, Euler, Group, HemisphereLight, Object3D, PerspectiveCamera, Quaternion, Scene, Vector3, type Texture } from 'three/webgpu';
+import { STATS, WEAPON_IDS, isShellReload, type MuzzleId, type OpticId, type WeaponId, type WeaponRow } from '@duty-shooter/fps-core';
+import { DirectionalLight, Euler, Group, HemisphereLight, Object3D, PerspectiveCamera, PointLight, Quaternion, Scene, Vector3, type Texture } from 'three/webgpu';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { attachAuthoredM4, disposeAuthored } from './authored-m4a1';
 import { strafeSpeed } from '../motion';
@@ -644,10 +644,13 @@ export class Viewmodel {
   /** The M4A1's authored detail pass, settled once it is attached (or failed). */
   readonly #authored: Promise<void>;
 
-  /** The gun's own lights: sky and ground fill, a key from above like the sun, and a cool rim. */
+  /** The gun's own lights: sky and ground fill, a key from above like the sun, a cool rim, and a dynamic muzzle-flash PointLight (0 at rest). */
   readonly #fill = new HemisphereLight(0xe8eef5, 0x4a4640, FILL);
   readonly #key = new DirectionalLight(0xfff2e0, KEY);
   readonly #rim = new DirectionalLight(0xbfd4ff, RIM);
+  readonly #muzzleLight = new PointLight(0xffa84c, 0, 1.8, 1.6);
+  readonly #muzzleLightPos = new Vector3();
+  #muzzleFlash = 0;
   #sunLight = 1;
   #ambientLight = 1;
 
@@ -672,7 +675,7 @@ export class Viewmodel {
     this.scene.add(this.#fill);
     this.#key.position.set(-0.6, 1, 0.4);
     this.#rim.position.set(0.8, 0.3, -1);
-    this.scene.add(this.#key, this.#rim, this.camera);
+    this.scene.add(this.#key, this.#rim, this.#muzzleLight, this.camera);
     this.camera.rotation.order = 'YXZ';
 
     this.gun = buildM4A1({ detail: 'high' });
@@ -723,13 +726,23 @@ export class Viewmodel {
     return this.#weapon;
   }
 
-  /** A shot: spring kick, scaled to the weapon in hand, and the bolt or slide cycling. */
-  fire(): void {
+  /** Current intensity of the viewmodel muzzle-flash PointLight (0 when idle). */
+  get muzzleFlashIntensity(): number {
+    return this.#muzzleLight.intensity;
+  }
+
+  /** A shot: spring kick, scaled to the weapon in hand, dynamic warm gunfire light across the gun/hands, and the bolt or slide cycling. */
+  fire(device?: MuzzleId): void {
     const kick = this.#weapon === 'm4a1' ? 1 : this.#kit(this.#weapon).rig.kick;
     this.#kickZ.velocity += 1.6 * kick;
     this.#kickPitch.velocity += (2.4 + Math.random() * 0.6) * kick;
     this.#kickYaw.velocity += (Math.random() - 0.5) * 1.2 * kick;
     this.#boltCycle = 0;
+    const deviceScale = device === 'suppressor' ? 0.14 : device === 'compensator' ? 1.4 : 1;
+    // Warm-amber flash illuminating the top rail, optic hood, receiver, and gloved hands (~55 ms decay)
+    // tuned to kiss anodized edges without blowing out bloom inside the Reflex sight picture.
+    this.#muzzleFlash = 1.15 * Math.sqrt(kick) * deviceScale;
+    this.#muzzleLight.intensity = this.#muzzleFlash;
   }
 
   land(fallHeight: number): void {
@@ -1037,6 +1050,18 @@ export class Viewmodel {
     }
     target.updateMatrixWorld(true);
     this.arms.solve(right, target);
+    // Dynamic muzzle-flash PointLight: positioned just above/behind the muzzle in view space so warm gunfire light
+    // rakes across the top rail, optic housing, receiver, and gloved hands, decaying to 0 in ~55 ms (zero-cost at rest).
+    if (this.#muzzleFlash > 0) {
+      this.#muzzle.getWorldPosition(this.#muzzleLightPos);
+      this.#muzzleLight.position.set(this.#muzzleLightPos.x, this.#muzzleLightPos.y + 0.015, this.#muzzleLightPos.z + 0.02);
+      this.#muzzleLight.intensity = this.#muzzleFlash;
+      this.#muzzleFlash *= Math.exp(-dt / 0.022);
+      if (this.#muzzleFlash < 0.015) {
+        this.#muzzleFlash = 0;
+        this.#muzzleLight.intensity = 0;
+      }
+    }
     // Fully aimed through a scope the gun is out of the way: the overlay takes over.
     this.root.visible = state.alive && !(row.traits.sight === 'scope' && state.ads >= SCOPED_AT);
   }

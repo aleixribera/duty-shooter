@@ -83,19 +83,19 @@ const THUMB_R: readonly [number, number, number] = [0.0128, 0.0113, 0.0103];
  */
 type GripRow = readonly [number, number, number, number?];
 const GRIP_RIGHT: readonly GripRow[] = [
-  // Index across the front of the trigger.
+  // Index across the front of the trigger; thumb wrapped snugly along the grip backstrap.
   [0.1, 1.0, 0.6, -0.45],
-  [1.05, 1.35, 0.45],
-  [1.05, 1.35, 0.45],
-  [1.05, 1.35, 0.45],
-  [0.35, 0.55, 0.45],
+  [1.08, 1.38, 0.48],
+  [1.08, 1.38, 0.48],
+  [1.08, 1.38, 0.48],
+  [0.62, 0.82, 0.58],
 ];
 const GRIP_LEFT: readonly GripRow[] = [
-  [0.3, 0.6, 0.3],
-  [0.6, 0.95, 0.45],
-  [0.65, 1.0, 0.45],
-  [0.75, 1.0, 0.45],
-  [0.8, 0.8, 0.5],
+  [0.54, 0.86, 0.48],
+  [0.76, 1.06, 0.52],
+  [0.82, 1.12, 0.52],
+  [0.88, 1.12, 0.52],
+  [0.95, 0.78, 0.46],
 ];
 const GRIP_OPEN: readonly [number, number, number] = [0.08, 0.14, 0.08];
 /** How far the tip joint follows the middle one (tendon coupling, about 2/3 in a real finger). */
@@ -202,9 +202,17 @@ function buildRig(sign: 1 | -1, bones: Bone[], shoulderAt: Vector3): ArmRig {
   restFinger.push(tq);
   bones.push(t1, t2, t3);
   const twist: Bone[] = [];
+  // Subtle forearm/wrist cuff solidity so sleeves read as grounded tactical arms rather than skinny tubes.
+  const twistBulk: readonly [number, number][] = [
+    [1.14, 1.12],
+    [1.16, 1.13],
+    [1.08, 1.06],
+  ];
   for (let i = 0; i < TWIST_BONES; i++) {
     const b = new Bone();
     b.position.set(0, 0, (-L2 * (i + 1)) / TWIST_BONES);
+    const [sx, sy] = twistBulk[i]!;
+    b.scale.set(sx, sy, 1);
     fore.add(b);
     twist.push(b);
     bones.push(b);

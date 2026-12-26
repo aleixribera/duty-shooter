@@ -1,5 +1,23 @@
 import type { OpticId, WeaponId } from '@duty-shooter/fps-core';
-import { CircleGeometry, Color, DoubleSide, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, NoBlending, Object3D, Vector3, type Material, type Quaternion } from 'three/webgpu';
+import { abs, clamp, dot, exp, float, mix, normalView, positionViewDirection, pow, uniform, uv, vec3 } from 'three/tsl';
+import {
+  AdditiveBlending,
+  CircleGeometry,
+  Color,
+  DoubleSide,
+  Matrix4,
+  Mesh,
+  MeshBasicMaterial,
+  MeshBasicNodeMaterial,
+  MeshStandardMaterial,
+  NoBlending,
+  Object3D,
+  PlaneGeometry,
+  Vector3,
+  type BufferAttribute,
+  type Material,
+  type Quaternion,
+} from 'three/webgpu';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { reticleOf, RETICLE_SHAPES, type ReticleColour, type Reticles } from '../customize';
 
@@ -110,10 +128,39 @@ const RETICLE_GLOW: { readonly [C in ReticleColour]: readonly [number, number, n
   cyan: [0, 0.75, 1],
   white: [0.85, 0.85, 0.85],
 };
-const glowRed = () => new MeshStandardMaterial({ color: new Color(0, 0, 0), emissive: new Color(...RETICLE_GLOW.red), emissiveIntensity: 1.4, roughness: 1, metalness: 0 });
+const glowRed = () => new MeshStandardMaterial({ color: new Color(0, 0, 0), emissive: new Color(...RETICLE_GLOW.red), emissiveIntensity: 1.75, roughness: 1, metalness: 0 });
+
+/**
+ * Cool anti-reflective optical coating glass: nearly invisible straight-on (~4% tint so the sightline stays
+ * crystal clear), rising to ~18% cool blue-emerald Fresnel sheen at grazing angles so Reflex and Prism lenses
+ * read as real multi-coated optical glass.
+ */
+function lensMaterial(): MeshBasicNodeMaterial {
+  const m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: DoubleSide });
+  const ndotv = abs(dot(normalView, positionViewDirection));
+  const fresnel = pow(clamp(float(1).sub(ndotv), 0, 1), float(2.2));
+  const centerTint = vec3(0.30, 0.62, 0.70);
+  const arSheen = vec3(0.46, 0.84, 0.96);
+  m.colorNode = mix(centerTint, arSheen, fresnel);
+  m.opacityNode = float(0.04).add(fresnel.mul(0.145));
+  return m;
+}
+
+/** Subtle additive emissive halo around the reflex reticle dot so it reads as projected light rather than a flat sticker. */
+function reticleHaloMaterial(colour: readonly [number, number, number]): { material: MeshBasicNodeMaterial; colorUniform: { value: Color } } {
+  const colorUniform = uniform(new Color(...colour));
+  const m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: AdditiveBlending, side: DoubleSide });
+  const p = uv().sub(0.5).mul(2);
+  const r2 = dot(p, p);
+  const glow = exp(r2.mul(-6.5)).mul(clamp(float(1).sub(r2), 0, 1));
+  m.colorNode = colorUniform.mul(glow.mul(1.6));
+  m.opacityNode = glow.mul(0.48);
+  return { material: m, colorUniform };
+}
 
 /** Each optic's reticle glow (shared by every copy of it) and the copies on guns now, which take a new look at once. */
 const glows = new Map<OpticId, MeshStandardMaterial[]>();
+const haloUniforms = new Map<OpticId, { value: Color }[]>();
 const mounted = new Set<Object3D>();
 let reticles: Reticles = {};
 
@@ -130,6 +177,7 @@ function showReticle(node: Object3D, optic: OpticId): void {
 export function setReticles(next: Reticles): void {
   reticles = next;
   for (const [optic, list] of glows) for (const m of list) m.emissive.setRGB(...RETICLE_GLOW[reticleOf(reticles, optic).colour]);
+  for (const [optic, list] of haloUniforms) for (const u of list) u.value.setRGB(...RETICLE_GLOW[reticleOf(reticles, optic).colour]);
   for (const node of mounted) {
     if (!node.parent) {
       mounted.delete(node);
@@ -158,7 +206,34 @@ export function glowBuiltInReticle(scene: Object3D): void {
   });
 }
 
-/** The glass reads as clear tinted glass and the reticle glows; both stay out of the baked texture's dark lens finish. */
+/** Slims the Reflex hood's outer frame slightly for a cleaner AAA sight picture while keeping the glass window untouched. */
+function slimReflexHood(mesh: Mesh): void {
+  const pos = mesh.geometry.getAttribute('position') as BufferAttribute | undefined;
+  if (!pos) return;
+  let moved = false;
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i);
+    let y = pos.getY(i);
+    // Hood frame stands above housing top (y > 0.0205); gently pull outer rim inward without touching inner glass aperture.
+    if (y > 0.0208) {
+      if (Math.abs(x) > 0.0114) {
+        x -= Math.sign(x) * 0.0011;
+        moved = true;
+      }
+      if (y > 0.0418) {
+        y -= 0.0013;
+        moved = true;
+      }
+      if (moved) pos.setXY(i, x, y);
+    }
+  }
+  if (moved) {
+    pos.needsUpdate = true;
+    mesh.geometry.computeVertexNormals();
+  }
+}
+
+/** The glass reads as coated Fresnel optical glass, the reticle glows with a crisp halo, and the housing has crisp anodized sheen. */
 function dress(scene: Object3D, optic: OpticId): void {
   const swap = new Map<Material, Material>();
   scene.traverse((o) => {
@@ -168,10 +243,11 @@ function dress(scene: Object3D, optic: OpticId): void {
     const old = mesh.material as Material;
     // Blender's exporter may suffix a finish's name (`lens.001`).
     const finish = old.name.replace(/\.\d+$/, '');
+    if (optic === 'reflex' && finish === 'anodised') slimReflexHood(mesh);
     let next = swap.get(old);
     if (!next) {
       if (finish === 'lens') {
-        next = new MeshStandardMaterial({ color: new Color(0.55, 0.75, 0.8), roughness: 0.05, metalness: 0.2, transparent: true, opacity: 0.1, depthWrite: false });
+        next = lensMaterial();
       } else if (finish === 'red_insert') {
         const glow = glowRed();
         glow.emissive.setRGB(...RETICLE_GLOW[reticleOf(reticles, optic).colour]);
@@ -179,6 +255,10 @@ function dress(scene: Object3D, optic: OpticId): void {
         next = glow;
       } else {
         next = old;
+        if (next instanceof MeshStandardMaterial && finish === 'anodised') {
+          next.roughness *= 0.78;
+          next.envMapIntensity = 1.5;
+        }
       }
       next.name = old.name;
       swap.set(old, next);
@@ -188,6 +268,21 @@ function dress(scene: Object3D, optic: OpticId): void {
     // The glass draws after the reticle behind it and the world beyond.
     if (finish === 'lens') mesh.renderOrder = 1;
   });
+  // Sharpen the Reflex dot and add a subtle projected-light halo behind it.
+  if (optic === 'reflex') {
+    const dotNode = scene.getObjectByName('reticle_dot');
+    if (dotNode) {
+      dotNode.scale.setScalar(0.58);
+      const { material, colorUniform } = reticleHaloMaterial(RETICLE_GLOW[reticleOf(reticles, optic).colour]);
+      haloUniforms.set(optic, [...(haloUniforms.get(optic) ?? []), colorUniform]);
+      const halo = new Mesh(new PlaneGeometry(0.0028, 0.0028), material);
+      halo.name = 'reticle_halo';
+      halo.position.set(0, 0, -0.00015);
+      halo.frustumCulled = false;
+      halo.renderOrder = 2;
+      dotNode.add(halo);
+    }
+  }
 }
 
 /** The optic's model, loaded once; each gun that carries it takes a clone (sharing geometry and materials). */
@@ -198,7 +293,16 @@ export function opticTemplate(optic: OpticId): Promise<Object3D | null> {
       dress(scene, optic);
       showReticle(scene, optic);
       const sight = OPTICS[optic].window;
-      if (sight) addSightWindow(scene, sight);
+      if (sight) {
+        addSightWindow(scene, sight);
+        // Subtle anti-reflective Fresnel glass disc inside the Prism eyepiece, just in front of the clearing window.
+        const glass = new Mesh(new CircleGeometry(sight.radius * 0.99, 36), lensMaterial());
+        glass.name = 'prism_lens';
+        glass.position.set(sight.at[0], sight.at[1], sight.at[2] + 0.00025);
+        glass.frustumCulled = false;
+        glass.renderOrder = 1;
+        scene.add(glass);
+      }
       return scene as Object3D;
     }).catch((error: unknown) => {
       console.warn(`Unable to load the ${optic} model:`, error);

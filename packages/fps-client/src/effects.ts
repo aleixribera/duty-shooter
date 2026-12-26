@@ -29,10 +29,12 @@ import {
   SRGBColorSpace,
   Vector3,
   Vector4,
+  type BufferGeometry,
   type Camera,
   type Node,
   type Scene,
 } from 'three/webgpu';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { canvasToDataTexture, makeCpuCanvas } from './canvas-texture';
 import { ambientTint, currentLighting, haze, horizonColor, skyZenith, sunColor, sunDir, type ProbeField } from './surface-materials';
 import { cloudAt } from './surface-tiles';
@@ -850,6 +852,29 @@ export class Effects {
     const heat = this.#recentShots.length;
     const at = new Vector3(origin[0] + direction[0] * 0.75, origin[1] + direction[1] * 0.75 - 0.05, origin[2] + direction[2] * 0.75);
     // Every shot leaves a wisp at the muzzle; a long burst leaves a haze that hangs.
+    // Non-suppressed shots also spit 2-4 fast bright muzzle sparks, and bursts leave a thin lingering barrel wisp.
+    if (look.flash > 0.15) {
+      const sparkCount = Math.min(4, Math.max(2, Math.round(2 + look.flash * 1.4)));
+      const sideX = -direction[2];
+      const sideZ = direction[0];
+      const sideLen = Math.hypot(sideX, sideZ) || 1;
+      const sx = sideX / sideLen;
+      const sz = sideZ / sideLen;
+      for (let s = 0; s < sparkCount; s++) {
+        const spreadA = (Math.random() - 0.5) * 4.2;
+        const spreadY = (Math.random() - 0.35) * 3.2;
+        const fwd = 7 + Math.random() * 8;
+        this.#sparks.emit({
+          p: new Vector3(origin[0] + direction[0] * 0.2, origin[1] + direction[1] * 0.2 - 0.02, origin[2] + direction[2] * 0.2),
+          v: new Vector3(direction[0] * fwd + sx * spreadA, direction[1] * fwd + spreadY, direction[2] * fwd + sz * spreadA),
+          life: 0.065 + Math.random() * 0.065,
+          size: 0.008 + Math.random() * 0.005,
+          gravity: 5,
+          drag: 2.8,
+          color: new Color(1, 0.84 + Math.random() * 0.14, 0.44),
+        });
+      }
+    }
     // A big round's smoke builds a haze sooner.
     const n = heat * look.smoke >= 12 ? 2 : heat * look.smoke >= 5 ? 1 : 0;
     const sun = this.#sunlit(at);
@@ -864,6 +889,22 @@ export class Effects {
       sun,
       color: new Color(MUZZLE_SMOKE),
     });
+    // Subtle lingering barrel smoke wisp after a 3+ round burst (respects clearSight).
+    if (heat >= 3) {
+      this.#smoke.emit({
+        p: new Vector3(origin[0] + direction[0] * 0.45, origin[1] + direction[1] * 0.45 - 0.03, origin[2] + direction[2] * 0.45),
+        v: new Vector3(direction[0] * 0.22 + (Math.random() - 0.5) * 0.08, 0.28 + Math.random() * 0.16, direction[2] * 0.22 + (Math.random() - 0.5) * 0.08),
+        life: 1.35 + Math.random() * 0.65,
+        size: 0.055 * Math.sqrt(look.smoke),
+        stretch: 1.45,
+        grow: 0.22,
+        spin: (Math.random() - 0.5) * 0.6,
+        alpha: 0.14,
+        drag: 1.6,
+        sun,
+        color: new Color(MUZZLE_SMOKE),
+      });
+    }
     // Each haze puff its own place along the barrel, size and stretch: the same disc at the same spot every shot laid a
     // turning burst out as a row of evenly spaced grey discs (review 2026-11-12d).
     for (let k = 0; k < n; k++) {
@@ -914,11 +955,19 @@ export class Effects {
     const sun = this.#sunlit(p);
     const spread = () => new Vector3((Math.random() - 0.5) * 2, (Math.random() - 0.5) * 2, (Math.random() - 0.5) * 2);
     if (m === 'metal' || m === 'glass' || m === 'sheetMetal') {
-      for (let i = 0; i < 10; i++) {
-        this.#sparks.emit({ p: p.clone(), v: n.clone().multiplyScalar(3 + Math.random() * 7).add(spread().multiplyScalar(3.5)), life: 0.14 + Math.random() * 0.28, size: 0.012 + Math.random() * 0.008, gravity: 9, drag: 1.6, color: new Color(1, 0.7 + Math.random() * 0.25, 0.35) });
+      for (let i = 0; i < 13; i++) {
+        this.#sparks.emit({
+          p: p.clone(),
+          v: n.clone().multiplyScalar(3.5 + Math.random() * 8.5).add(spread().multiplyScalar(3.8)),
+          life: 0.15 + Math.random() * 0.28,
+          size: 0.013 + Math.random() * 0.009,
+          gravity: 9.2,
+          drag: 1.5,
+          color: new Color(1, 0.78 + Math.random() * 0.2, 0.38),
+        });
       }
-      this.#flames.emit({ p: p.clone(), life: 0.07, size: 0.16, grow: 1.5, alpha: 0.8, color: new Color(1, 0.8, 0.5) });
-      this.#dust.emit({ p: p.clone(), v: n.clone().multiplyScalar(0.5), life: 0.5, size: 0.07, grow: 0.35, alpha: 0.3, drag: 3, sun, color: new Color(0x8c8c8c) });
+      this.#flames.emit({ p: p.clone(), life: 0.075, size: 0.19, grow: 1.8, alpha: 0.92, color: new Color(1, 0.86, 0.55) });
+      this.#dust.emit({ p: p.clone(), v: n.clone().multiplyScalar(0.6), life: 0.5, size: 0.075, grow: 0.38, alpha: 0.34, drag: 3, sun, color: new Color(0x8c8c8c) });
       if (m === 'glass') {
         for (let i = 0; i < 6; i++) {
           this.#chips.emit({ p: p.clone(), v: n.clone().multiplyScalar(1.5 + Math.random() * 2.5).add(spread().multiplyScalar(1.6)), life: 0.6, size: 0.014 + Math.random() * 0.012, spin: (Math.random() - 0.5) * 30, gravity: 9.8, drag: 0.4, sun, color: new Color(0xd6e6ea) });
@@ -927,18 +976,33 @@ export class Effects {
       return;
     }
     const color = DUST[m] ?? 0xb2b0ac;
+    // Hard masonry/asphalt impacts kick a crisp brief spark glint alongside the dust plume.
+    if (m === 'concrete' || m === 'brick' || m === 'asphalt') {
+      this.#flames.emit({ p: p.clone(), life: 0.05, size: 0.12, grow: 1.1, alpha: 0.55, color: new Color(1, 0.82, 0.52) });
+      for (let i = 0; i < 3; i++) {
+        this.#sparks.emit({
+          p: p.clone(),
+          v: n.clone().multiplyScalar(2.6 + Math.random() * 4.5).add(spread().multiplyScalar(2.4)),
+          life: 0.08 + Math.random() * 0.09,
+          size: 0.009 + Math.random() * 0.006,
+          gravity: 9,
+          drag: 1.9,
+          color: new Color(1, 0.78, 0.42),
+        });
+      }
+    }
     // The puff: thrown out along the surface's normal, slowing fast and hanging.
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 5; i++) {
       this.#dust.emit({
         p: p.clone(),
-        v: n.clone().multiplyScalar(0.8 + Math.random() * 1.9).add(spread().multiplyScalar(0.5)),
-        life: 0.6 + Math.random() * 0.7,
-        size: 0.07,
-        grow: 0.5,
-        spin: (Math.random() - 0.5) * 1.5,
-        alpha: 0.55,
+        v: n.clone().multiplyScalar(1.0 + Math.random() * 2.2).add(spread().multiplyScalar(0.55)),
+        life: 0.65 + Math.random() * 0.7,
+        size: 0.08,
+        grow: 0.55,
+        spin: (Math.random() - 0.5) * 1.6,
+        alpha: 0.62,
         gravity: 0.3,
-        drag: 3.2,
+        drag: 3.0,
         sun,
         color: new Color(color),
       });
@@ -1406,15 +1470,32 @@ export class Effects {
   }
 }
 
-/** The quad a muzzle flash is drawn on. */
-function flashGeometry(): PlaneGeometry {
-  return new PlaneGeometry(0.26, 0.26);
+/**
+ * Multi-plane volumetric muzzle flash: a front directional star plane plus two intersecting
+ * longitudinal flame planes jetting forward along -Z so every shot has crisp 3D volume from
+ * both hipfire and ADS angles instead of reading as a flat horizontal card.
+ */
+function flashGeometry(): BufferGeometry {
+  const star = new PlaneGeometry(0.24, 0.24);
+  // Axial flame planes along -Z (shifted forward so the bright core starts at the muzzle).
+  const finA = new PlaneGeometry(0.28, 0.14);
+  finA.rotateY(Math.PI / 2);
+  finA.rotateZ(Math.PI / 6);
+  finA.translate(0, 0, -0.11);
+  const finB = new PlaneGeometry(0.28, 0.14);
+  finB.rotateY(Math.PI / 2);
+  finB.rotateZ(-Math.PI / 3);
+  finB.translate(0, 0, -0.11);
+  const merged = mergeGeometries([star, finA, finB], false);
+  star.dispose();
+  finA.dispose();
+  finB.dispose();
+  return merged ?? new PlaneGeometry(0.24, 0.24);
 }
 
 /**
- * A muzzle flash seen from behind or in front: three tongues of fire with
- * ragged ends round a white heart, a new shape about every frame, so two shots
- * never show the same one.
+ * A crisp volumetric directional star with a hot white-gold core and 5 ragged amber flame spikes,
+ * shifting shape every frame so consecutive shots never repeat; `clearSight` parts around the aim point.
  */
 function flashMaterial(clearSight = false): MeshBasicNodeMaterial {
   const m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: AdditiveBlending, side: DoubleSide });
@@ -1423,11 +1504,12 @@ function flashMaterial(clearSight = false): MeshBasicNodeMaterial {
   const turn = p.y.atan(p.x).div(Math.PI * 2);
   const shot = floor(time.mul(75));
   const ragged = (cloudAt(vec2(turn, shot.mul(0.173)) as never) as unknown as { b: N }).b;
-  const tongues = cos(turn.mul(Math.PI * 6).add(shot.mul(2.4))).mul(0.5).add(0.5);
-  const reach = float(0.24).add(tongues.mul(tongues).mul(0.44)).add(ragged.mul(0.3));
-  const shape = float(1).sub(smoothstep(reach.mul(0.3), reach, r));
-  const heart = float(1).sub(smoothstep(float(0), float(0.3), r));
-  m.colorNode = vec3(1, 0.6, 0.24).mul(shape.mul(4.5)).add(vec3(1, 0.95, 0.8).mul(heart.mul(7)));
+  const spikes = cos(turn.mul(Math.PI * 10).add(shot.mul(2.1))).mul(0.5).add(0.5);
+  const reach = float(0.20).add(spikes.mul(spikes).mul(0.54)).add(ragged.mul(0.24));
+  const shape = float(1).sub(smoothstep(reach.mul(0.22), reach, r));
+  const core = float(1).sub(smoothstep(float(0), float(0.32), r));
+  const hotCore = core.mul(core);
+  m.colorNode = vec3(1, 0.58, 0.18).mul(shape.mul(5.2)).add(vec3(1, 0.96, 0.84).mul(hotCore.mul(9.5)));
   m.opacityNode = clearSight ? shape.mul(sightline()) : shape;
   return m;
 }

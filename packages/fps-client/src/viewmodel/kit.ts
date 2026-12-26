@@ -1,8 +1,10 @@
 import type { WeaponId } from '@duty-shooter/fps-core';
-import { Group, Object3D, Quaternion, Vector3 } from 'three/webgpu';
+import { abs, float, fract, mix, mx_fractal_noise_float, mx_noise_float, positionGeometry, sin, smoothstep, vec3 } from 'three/tsl';
+import { Group, Mesh, MeshStandardMaterial, MeshStandardNodeMaterial, Object3D, Quaternion, Vector3, type Material } from 'three/webgpu';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { disposeAuthored } from './authored-m4a1';
 import { palmFrame } from './m4a1';
+import { bumpNormal } from './meshkit';
 import { addSightWindow, glowBuiltInReticle, VANTAGE_WINDOW } from './optics';
 
 /**
@@ -65,7 +67,7 @@ export const KIT_RIGS: Readonly<Record<KitId, KitRig>> = {
   smg: {
     url: asset('smg'),
     right: { pos: [0.019, -0.07, -0.006], normal: [-1, 0, 0], wrist: [0.15, -0.3, 0.94] },
-    left: { pos: [-0.012, -0.03, -0.15], normal: [0, 1, 0], wrist: [-0.819, 0, 0.574] },
+    left: { pos: [-0.032, -0.029, -0.145], normal: [0.16, 0.987, 0], wrist: [-0.819, 0, 0.574] },
     rearSight: [0, 0.06, 0.045],
     eyeRelief: 0.2,
     muzzle: [0, 0.012, -0.252],
@@ -95,7 +97,7 @@ export const KIT_RIGS: Readonly<Record<KitId, KitRig>> = {
   shotgun: {
     url: asset('shotgun'),
     right: { pos: [0.021, -0.05, 0.06], normal: [-1, 0, 0], wrist: [0.1, -0.5, 0.86] },
-    left: { pos: [-0.006, -0.031, -0.36], normal: [0, 1, 0], wrist: [-0.819, 0, 0.574] },
+    left: { pos: [-0.036, -0.0275, -0.345], normal: [0.18, 0.984, 0], wrist: [-0.819, 0, 0.574] },
     leftOnPump: true,
     // The head held 22 mm over the bead's line at the receiver's back: aimed along the line itself, the receiver's
     // back face stood a few pixels under the bead and hid the lower half of whatever stood on it; held up, the gun
@@ -114,7 +116,7 @@ export const KIT_RIGS: Readonly<Record<KitId, KitRig>> = {
   sniper: {
     url: asset('sniper'),
     right: { pos: [0.023, -0.068, 0.05], normal: [-1, 0, 0], wrist: [0.15, -0.25, 0.95] },
-    left: { pos: [-0.006, -0.0395, -0.25], normal: [0, 1, 0], wrist: [-0.819, 0, 0.574] },
+    left: { pos: [-0.032, -0.038, -0.245], normal: [0.15, 0.989, 0], wrist: [-0.819, 0, 0.574] },
     rearSight: [0, 0.072, 0.111],
     eyeRelief: 0.09,
     muzzle: [0, 0.012, -0.8],
@@ -127,7 +129,7 @@ export const KIT_RIGS: Readonly<Record<KitId, KitRig>> = {
   lmg: {
     url: asset('lmg'),
     right: { pos: [0.02, -0.07, -0.004], normal: [-1, 0, 0], wrist: [0.15, -0.3, 0.94] },
-    left: { pos: [-0.006, -0.0305, -0.3], normal: [0, 1, 0], wrist: [-0.819, 0, 0.574] },
+    left: { pos: [-0.035, -0.029, -0.295], normal: [0.16, 0.987, 0], wrist: [-0.819, 0, 0.574] },
     rearSight: [0, 0.094, 0.095],
     eyeRelief: 0.2,
     muzzle: [0, 0.03, -0.66],
@@ -146,7 +148,7 @@ export const KIT_RIGS: Readonly<Record<KitId, KitRig>> = {
   dmr: {
     url: asset('dmr'),
     right: { pos: [0.019, -0.075, 0.036], normal: [-1, 0, 0], wrist: [0.15, -0.25, 0.95] },
-    left: { pos: [-0.006, -0.0245, -0.24], normal: [0, 1, 0], wrist: [-0.819, 0, 0.574] },
+    left: { pos: [-0.032, -0.023, -0.235], normal: [0.15, 0.989, 0], wrist: [-0.819, 0, 0.574] },
     // The optic's axis at its rear rim: the eye sits behind it at 13 cm for a clean 2.2x sight window with peripheral awareness.
     rearSight: [0, 0.0892, 0.03],
     eyeRelief: 0.13,
@@ -161,7 +163,7 @@ export const KIT_RIGS: Readonly<Record<KitId, KitRig>> = {
   burst: {
     url: asset('burst'),
     right: { pos: [0.019, -0.07, -0.006], normal: [-1, 0, 0], wrist: [0.15, -0.3, 0.94] },
-    left: { pos: [-0.006, -0.0095, -0.125], normal: [0, 1, 0], wrist: [-0.819, 0, 0.574] },
+    left: { pos: [-0.032, -0.009, -0.12], normal: [0.15, 0.989, 0], wrist: [-0.819, 0, 0.574] },
     rearSight: [0, 0.0923, 0.105],
     eyeRelief: 0.14,
     muzzle: [0, 0.034, -0.4],
@@ -242,6 +244,95 @@ export interface KitGun {
   dispose(): void;
 }
 
+/**
+ * Rich fine-grained American walnut for wood stocks/forends (replaces stretched wavy baked wood):
+ * tight longitudinal grain fibers running along gun Z, dark pores, and hand-rubbed satin oil sheen.
+ */
+function walnutMaterial(checkered: boolean): MeshStandardNodeMaterial {
+  const m = new MeshStandardNodeMaterial();
+  const p = positionGeometry;
+  // Fine longitudinal grain stretched along the stock's length (Z).
+  const warp = mx_fractal_noise_float(p.mul(vec3(18, 22, 5.5)), 3, 2.0, 0.5);
+  const ringCoord = p.x.mul(130).add(p.y.mul(92)).add(warp.mul(4.2));
+  const rings = sin(ringCoord).mul(0.5).add(0.5);
+  const fineGrain = mx_fractal_noise_float(p.mul(vec3(145, 145, 16)), 3, 2.0, 0.5).mul(0.5).add(0.5);
+  const pores = smoothstep(0.66, 0.86, mx_noise_float(p.mul(vec3(320, 320, 42))).mul(0.5).add(0.5));
+  const tone = rings.mul(0.45).add(fineGrain.mul(0.55));
+  const darkWood = vec3(0.052, 0.019, 0.008);
+  const midWood = vec3(0.118, 0.048, 0.020);
+  const lightWood = vec3(0.185, 0.082, 0.034);
+  let col = mix(darkWood, midWood, smoothstep(0.15, 0.65, tone));
+  col = mix(col, lightWood, smoothstep(0.65, 0.95, tone).mul(0.65));
+  col = mix(col, vec3(0.028, 0.010, 0.004), pores.mul(0.55));
+  let rough = float(0.34).add(pores.mul(0.24)).add(fineGrain.mul(0.07));
+  let bump = fineGrain.mul(0.000012).sub(pores.mul(0.000024));
+  if (checkered) {
+    // Crisp diamond checkering cut into the grip panel.
+    const u = fract(p.z.add(p.y).mul(320)).sub(0.5);
+    const v = fract(p.z.sub(p.y).mul(320)).sub(0.5);
+    const diamond = smoothstep(0.06, 0.16, abs(u)).mul(smoothstep(0.06, 0.16, abs(v)));
+    col = col.mul(mix(float(0.52), float(0.95), diamond));
+    rough = mix(float(0.84), float(0.60), diamond);
+    bump = bump.add(diamond.mul(0.000055));
+  }
+  m.colorNode = col;
+  m.metalnessNode = float(0);
+  m.roughnessNode = rough;
+  m.normalNode = bumpNormal(bump);
+  m.userData['tint'] = [0.12, 0.05, 0.022];
+  return m;
+}
+
+/**
+ * Boosts PBR metallic/roughness separation on kit GLBs so anodized receivers, blued steel,
+ * machined bolts, matte tactical polymers, and fine-grained walnut read distinctly under gunfire light.
+ */
+function enhanceKitMaterials(scene: Object3D): void {
+  const swap = new Map<Material, Material>();
+  scene.traverse((o) => {
+    const mesh = o as Mesh;
+    if (!mesh.isMesh || Array.isArray(mesh.material)) return;
+    const old = mesh.material;
+    const finish = old.name.replace(/\.\d+$/, '');
+    let next = swap.get(old);
+    if (!next) {
+      if (finish === 'walnut' || finish === 'walnut_raw' || finish === 'checkered') {
+        next = walnutMaterial(finish === 'checkered');
+        next.name = old.name;
+        old.dispose();
+      } else {
+        next = old;
+        if (next instanceof MeshStandardMaterial) {
+          if (finish === 'anodised') {
+            next.roughness *= 0.80;
+            next.envMapIntensity = 1.45;
+          } else if (finish === 'blued') {
+            next.roughness *= 0.78;
+            next.envMapIntensity = 1.55;
+          } else if (finish === 'nitride') {
+            next.roughness *= 0.82;
+            next.envMapIntensity = 1.45;
+          } else if (finish === 'phosphate') {
+            next.roughness *= 0.88;
+            next.envMapIntensity = 1.15;
+          } else if (finish === 'steel' || finish === 'brass' || finish === 'copper') {
+            next.roughness *= 0.82;
+            next.envMapIntensity = 1.6;
+          } else if (finish === 'polymer' || finish === 'sand' || finish === 'composite') {
+            next.roughness = Math.min(1.35, next.roughness * 1.24);
+            next.envMapIntensity = 0.62;
+          } else if (finish === 'stipple' || finish === 'rubber') {
+            next.roughness = Math.min(1.4, next.roughness * 1.18);
+            next.envMapIntensity = 0.5;
+          }
+        }
+      }
+      swap.set(old, next);
+    }
+    mesh.material = next;
+  });
+}
+
 /** Builds a weapon: sockets at once, the model when its GLB arrives. */
 export function buildKitGun(id: KitId): KitGun {
   const rig = KIT_RIGS[id];
@@ -269,6 +360,7 @@ export function buildKitGun(id: KitId): KitGun {
       return;
     }
     model = scene;
+    enhanceKitMaterials(scene);
     if (id === 'dmr') {
       glowBuiltInReticle(scene);
       addSightWindow(scene, VANTAGE_WINDOW);

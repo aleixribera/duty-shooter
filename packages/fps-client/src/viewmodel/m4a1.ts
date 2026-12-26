@@ -77,15 +77,15 @@ const BOLT_CATCH_PIVOT = new Vector3(-0.015, -0.0175, -0.104);
 
 /** Palm placements (see palmFrame): position, palm-facing direction, wrist direction. */
 export const RIGHT_PALM = {
-  pos: new Vector3(0.0152, -0.074, 0.004),
+  pos: new Vector3(0.0162, -0.0755, 0.006),
   normal: new Vector3(-1, 0, 0),
   wrist: new Vector3(0.15, -0.25, 0.95),
 };
 // Left palm: knuckles under the handguard, palm facing up and cupping its lower
 // left, fingers up the right side, thumb along the left; forearm in from the left.
 export const LEFT_PALM = {
-  pos: new Vector3(-0.0369, -0.0285, -0.2642),
-  normal: new Vector3(0, 1, 0),
+  pos: new Vector3(-0.0355, -0.027, -0.264),
+  normal: new Vector3(0.16, 0.987, 0),
   wrist: new Vector3(-0.819, 0, 0.574),
 };
 
@@ -1148,74 +1148,74 @@ function wornMaterial(spec: WornSpec): MeshStandardNodeMaterial {
 
 function makeMaterials(): GunMaterials {
   // Black finishes are dark grey, not black: a near-black albedo on a mostly metallic surface took almost no light but its
-  // highlights, so the gun read as a cut-out against the place it is held in. Anodising is a dyed oxide over the metal,
-  // mostly a coating to the light.
+  // highlights, so the gun read as a cut-out against the place it is held in. Anodised receiver/rails carry crisp metallic
+  // edge specular, tactical polymer stays genuinely matte, and parkerized/nitrided steel sits cleanly between them.
   const anod = wornMaterial({
-    base: [0.075, 0.079, 0.088],
-    worn: [0.5, 0.51, 0.53],
-    metal: 0.3,
+    base: [0.078, 0.083, 0.094],
+    worn: [0.56, 0.58, 0.60],
+    metal: 0.52,
     wornMetal: 1,
-    rough: 0.42,
-    wornRough: 0.3,
+    rough: 0.34,
+    wornRough: 0.22,
     blotchScale: 40,
     blotchAmount: 0.12,
-    roughVar: 0.04,
+    roughVar: 0.035,
     bump: 0.000012,
     bumpFreq: 320,
-    wearBias: 0.12,
-  });
-  const steel = wornMaterial({
-    base: [0.09, 0.09, 0.085],
-    worn: [0.42, 0.42, 0.41],
-    metal: 0.45,
-    wornMetal: 1,
-    rough: 0.62,
-    wornRough: 0.33,
-    blotchScale: 70,
-    blotchAmount: 0.25,
-    roughVar: 0.05,
-    bump: 0.00002,
-    bumpFreq: 420,
     wearBias: 0.1,
   });
+  const steel = wornMaterial({
+    base: [0.072, 0.075, 0.072],
+    worn: [0.46, 0.46, 0.45],
+    metal: 0.64,
+    wornMetal: 1,
+    rough: 0.46,
+    wornRough: 0.26,
+    blotchScale: 70,
+    blotchAmount: 0.22,
+    roughVar: 0.045,
+    bump: 0.000018,
+    bumpFreq: 420,
+    wearBias: 0.09,
+  });
   const poly = wornMaterial({
-    base: [0.05, 0.05, 0.052],
-    worn: [0.1, 0.1, 0.1],
+    base: [0.044, 0.045, 0.048],
+    worn: [0.092, 0.092, 0.094],
     metal: 0,
     wornMetal: 0,
-    rough: 0.68,
-    wornRough: 0.5,
+    rough: 0.80,
+    wornRough: 0.64,
     blotchScale: 30,
     blotchAmount: 0.08,
     roughVar: 0.05,
-    bump: 0.000018,
-    bumpFreq: 560,
+    bump: 0.000022,
+    bumpFreq: 580,
     wearBias: 0.18,
   });
   const mag = wornMaterial({
-    base: [0.085, 0.088, 0.092],
-    worn: [0.46, 0.47, 0.48],
-    metal: 0.45,
+    base: [0.082, 0.086, 0.091],
+    worn: [0.48, 0.49, 0.50],
+    metal: 0.55,
     wornMetal: 1,
-    rough: 0.55,
-    wornRough: 0.32,
+    rough: 0.46,
+    wornRough: 0.28,
     blotchScale: 45,
     blotchAmount: 0.15,
-    roughVar: 0.05,
+    roughVar: 0.045,
     bump: 0.000012,
     bumpFreq: 300,
     wearBias: 0.08,
   });
   const nitride = wornMaterial({
-    base: [0.07, 0.07, 0.073],
-    worn: [0.55, 0.55, 0.55],
-    metal: 0.6,
+    base: [0.068, 0.070, 0.075],
+    worn: [0.58, 0.58, 0.59],
+    metal: 0.78,
     wornMetal: 1,
-    rough: 0.36,
-    wornRough: 0.25,
+    rough: 0.28,
+    wornRough: 0.18,
     blotchScale: 60,
-    blotchAmount: 0.15,
-    roughVar: 0.04,
+    blotchAmount: 0.14,
+    roughVar: 0.035,
     bump: 0.00001,
     bumpFreq: 300,
     wearBias: 0.05,

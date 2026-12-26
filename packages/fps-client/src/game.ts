@@ -2378,14 +2378,14 @@ export class Game {
         if (!own && this.#follow?.eyes && this.#follow.id === e.shooter) {
           // Through their eyes, their shot is fired from your hands.
           this.#play('gunshot', { local: true, weapon: e.weapon, ...device, when: this.#when(tickStart, e.fraction) });
-          this.#viewmodel.fire();
+          this.#viewmodel.fire(e.muzzle);
           this.#effects.flash(this.#viewFlash, e.weapon, e.muzzle);
           const muzzle = this.#viewToWorld(this.#viewmodel.muzzle);
           this.#effects.shot(muzzle, e.direction, e.weapon, e.muzzle, e.origin);
           this.#tracer(e, muzzle);
         } else if (own) {
           this.#play('gunshot', { local: true, weapon: e.weapon, ...device, when: this.#when(tickStart, e.fraction) });
-          this.#viewmodel.fire();
+          this.#viewmodel.fire(e.muzzle);
           this.#effects.flash(this.#viewFlash, e.weapon, e.muzzle);
           const kick = CAMERA_KICK[e.weapon];
           // Scale visual camera shake inversely with sqrt(zoom) while aimed so magnified scopes don't amplify shake across the lens.

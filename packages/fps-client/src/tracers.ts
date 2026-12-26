@@ -105,9 +105,9 @@ const SMOKE = 640;
 const STREAK_SECONDS = 0.01;
 /** The muzzle's offset from the eye is gone after this much of the flight (m), or half of a short one. */
 const CONVERGE = 20;
-/** Screen width of a streak, as a share of its distance: about 3 px at 1080p, the glow's soft edge included. */
-const WIDTH_PER_METRE = 0.0034;
-const MIN_WIDTH = 0.008;
+/** Screen width of a streak, as a share of its distance: crisp ~3.5 px at 1080p so rounds read cleanly at range. */
+const WIDTH_PER_METRE = 0.0038;
+const MIN_WIDTH = 0.009;
 /** A sniper's smoke: pieces along the path, at most this many per shot. */
 const SMOKE_PIECES = 72;
 const SMOKE_PIECE = 3;
@@ -316,10 +316,10 @@ export class Tracers {
     this.#world = world;
     this.#root = scene;
     const across = float(1).sub(uv().x.sub(0.5).abs().mul(2));
-    // The streak: a hot white core in a warm glow, brightest at the head and fading back to the tail.
+    // The streak: a crisp hot white-gold core in a tight warm amber glow, brightest at the head and fading cleanly back.
     const streak = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: AdditiveBlending });
-    streak.colorNode = vec3(1, 0.6, 0.28).mul(3.2).add(vec3(1, 0.92, 0.75).mul(across.pow(4).mul(4)));
-    streak.opacityNode = across.pow(1.5).mul(uv().y.pow(1.2).mul(0.75).add(0.25)).mul(attribute<'float'>('tAlpha', 'float'));
+    streak.colorNode = vec3(1, 0.62, 0.24).mul(3.8).add(vec3(1, 0.96, 0.84).mul(across.pow(3).mul(5.4)));
+    streak.opacityNode = across.pow(1.4).mul(uv().y.pow(1.15).mul(0.78).add(0.22)).mul(attribute<'float'>('tAlpha', 'float'));
     // The smoke: a soft rounded capsule per piece, overlapping its neighbours, made lumpy by noise fixed
     // in the world so the pieces join into one puffy plume. Lit by the map's sky, and by its sun most
     // when you look toward it (smoke scatters light forward), so a dusk trail glows warm.

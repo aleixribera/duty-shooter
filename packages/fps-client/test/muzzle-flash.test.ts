@@ -2,6 +2,7 @@ import { afterAll, describe, expect, it, vi } from 'vitest';
 import { box, createWorld } from '@duty-shooter/fps-core';
 import { PerspectiveCamera, PointLight, Scene } from 'three/webgpu';
 import { Effects, flashClearance, shotGlow } from '../src/effects';
+import { Viewmodel } from '../src/viewmodel/viewmodel';
 
 // Effects' decal textures can be empty in this non-rendering check.
 vi.stubGlobal('document', { createElement: () => ({ getContext: () => null }) });
@@ -124,5 +125,50 @@ describe('a muzzle flash', () => {
     expect(rail.light / Math.hypot(0.22, 0.07) ** 1.6).toBeLessThanOrEqual(open.light * 1.01);
     // Nothing near: all of it.
     expect(flashClearance(createWorld([]), [0, 1.6, -0.6])).toBe(1);
+  });
+
+  it('builds a multi-plane volumetric flash mesh and drives the viewmodel muzzle-flash PointLight', () => {
+    const scene = new Scene();
+    const effects = new Effects(scene, createWorld([]));
+    const flash = effects.createFlash(true);
+    // Volumetric star: front cross-plane + two axial flame planes (3 quads = 6 triangles = 18 indices).
+    const indexCount = flash.geometry.index?.count ?? flash.geometry.getAttribute('position').count;
+    expect(indexCount).toBeGreaterThanOrEqual(18);
+    effects.dispose();
+
+    const vm = new Viewmodel();
+    const idleState = {
+      alive: true,
+      weapon: 'm4a1' as const,
+      ads: 0,
+      action: 'ready' as const,
+      actionTime: 0,
+      reload: null,
+      ammo: 30,
+      movement: 'walk' as const,
+      stance: 'stand' as const,
+      grounded: true,
+      speed: 0,
+      lookDelta: { yaw: 0, pitch: 0 },
+    };
+    expect(vm.muzzleFlashIntensity).toBe(0);
+    vm.fire();
+    const peak = vm.muzzleFlashIntensity;
+    expect(peak).toBeGreaterThan(0.8);
+    vm.update(idleState, 0.016, 1);
+    expect(vm.muzzleFlashIntensity).toBeCloseTo(peak, 4);
+    vm.update(idleState, 0.022, 1);
+    expect(vm.muzzleFlashIntensity).toBeLessThan(peak);
+    expect(vm.muzzleFlashIntensity).toBeGreaterThan(0);
+    for (let t = 0; t < 0.18; t += 0.016) vm.update(idleState, 0.016, 1);
+    expect(vm.muzzleFlashIntensity).toBe(0);
+
+    vm.fire('suppressor');
+    const quiet = vm.muzzleFlashIntensity;
+    vm.fire('compensator');
+    const loud = vm.muzzleFlashIntensity;
+    expect(quiet).toBeLessThan(peak * 0.25);
+    expect(loud).toBeGreaterThan(peak * 1.2);
+    vm.dispose();
   });
 });
