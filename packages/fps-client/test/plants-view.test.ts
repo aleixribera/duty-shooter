@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BufferAttribute, BufferGeometry, MeshBasicNodeMaterial, StaticDrawUsage } from 'three/webgpu';
-import { hasFoliageSss, KindView, MIN_SLOTS, plantMaterialKind, TiledKindView } from '../src/plants-view';
+import { hasFoliageSss, hasFoliageWindSway, KindView, MIN_SLOTS, plantMaterialKind, TiledKindView } from '../src/plants-view';
+import { foliageWindWeight } from '../src/surface-materials';
 import { PLANT_STRIDE, type PlantKind } from '../src/surfaces';
 
 /** Plants in a row along x, one every `step` m from the origin. */
@@ -204,5 +205,19 @@ describe('plants view: foliage SSS gating', () => {
     const built = plantMaterialKind({ asset: 'dl-shack', built: true });
     expect(built).toBe('built');
     expect(hasFoliageSss(built)).toBe(false);
+  });
+
+  it('enables TSL vertex wind sway strictly on foliage cards and keeps trunks, rocks, and buildings 100% rigid', () => {
+    for (const asset of ['pine-a', 'oak-a', 'bush-leafy', 'juniper', 'fern-a', 'grass-a', 'palm-a']) {
+      expect(hasFoliageWindSway(plantMaterialKind({ asset }))).toBe(true);
+    }
+    for (const asset of ['pine-a-trunk', 'oak-a-trunk', 'rock-a', 'rubble-b']) {
+      expect(hasFoliageWindSway(plantMaterialKind({ asset }))).toBe(false);
+    }
+    expect(hasFoliageWindSway(plantMaterialKind({ asset: 'dl-shack', built: true }))).toBe(false);
+    expect(foliageWindWeight(0)).toBe(0);
+    expect(foliageWindWeight(-0.5)).toBe(0);
+    expect(foliageWindWeight(0.25)).toBeGreaterThan(0);
+    expect(foliageWindWeight(1.5)).toBeGreaterThan(foliageWindWeight(0.5));
   });
 });

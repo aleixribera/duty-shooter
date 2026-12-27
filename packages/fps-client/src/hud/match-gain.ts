@@ -46,6 +46,11 @@ export const MATCH_GAIN_CSS = `
 .ds-gain .tasks { display: flex; flex-wrap: wrap; gap: 4px 22px; font-size: var(--ds-type-small); color: var(--ds-text-2); }
 .ds-gain .tasks > div { display: flex; gap: 8px; min-width: 0; }
 .ds-gain .tasks b { color: var(--ds-text); font-weight: 700; white-space: nowrap; }
+/* Post-match commendations derived from real match stats: compact cut-corner graphite plates, unlit so only unlocks glow. */
+.ds-gain .commendations { display: flex; flex-wrap: wrap; gap: 8px; }
+.ds-gain .commendations > div { display: flex; align-items: baseline; gap: 8px; padding: 6px 12px; --ds-ch: 8px; --ds-edge: var(--ds-light-half); --ds-edge-w: 1px; --ds-fill: var(--ds-raised); }
+.ds-gain .commendations b { font-family: var(--ds-font-display); font-size: var(--ds-type-small); font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ds-text); }
+.ds-gain .commendations span { font-size: var(--ds-type-small); color: var(--ds-text-2); }
 /* A gun the match opened: lit reward plate, with its Equip button reset to its own unlit plate (DESIGN.md). */
 .ds-gain .unlocks { display: flex; flex-direction: column; gap: 6px; }
 .ds-gain .unlocks > div { display: flex; align-items: center; gap: 12px; --ds-ch: 10px; padding: 8px 12px 8px 14px; }
@@ -96,6 +101,11 @@ export function matchGainHtml(cells: readonly (readonly [string, string])[], gai
     `<div class="rank"><span class="who"><b>Rank ${r.rank}</b>${escape(r.title)}${gain.rankUp ? '<span class="up">Rank up</span>' : ''}</span>` +
     `<span class="bar"><i${gain.rankUp ? ' class="up"' : ''} style="--from:${share(gain.before.share)};--to:${share(r.share)}"></i></span>` +
     `<span class="xp">${r.next === null ? 'Top Rank' : `${figure(r.xp)} / ${figure(r.next)} XP`}</span></div>`;
+  if (gain.commendations && gain.commendations.length > 0) {
+    html += `<div class="commendations">${gain.commendations
+      .map((c) => `<div class="ds-plate"><b>${escape(c.title)}</b><span>${escape(c.detail)}</span></div>`)
+      .join('')}</div>`;
+  }
   if (gain.challenges.length > 0) {
     html += `<div class="tasks">${gain.challenges
       .map((c) => `<div><span>${escape(c.text)}</span><b>${c.completed ? `Done · +${figure(c.xp)} XP` : `${figure(c.progress)} / ${figure(c.target)}`}</b></div>`)

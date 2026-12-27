@@ -165,6 +165,8 @@ const FINISHES: Readonly<Record<string, Finish>> = {
   chrome: { family: 'sheetMetal', color: 0xc8ccd0, roughness: 0.18, metalness: 1 },
   underbody: { family: 'paint', color: 0x232426, roughness: 0.85, metalness: 0.2 },
   lamp: { family: 'plastic', color: 0xf3edd0, roughness: 0.15 },
+  'lamp.warm': { family: 'lamp', color: 0xffd28a },
+  'radio.chassis': { family: 'paint', color: 0x3b403c },
   'amber.lamp': { family: 'plastic', color: 0xe08a2a, roughness: 0.2 },
   'tail.lamp': { family: 'plastic', color: 0xb3362c, roughness: 0.2 },
   tarp: { family: 'plastic', color: 0x5e5b45, roughness: 0.95 },
@@ -589,6 +591,31 @@ function buildHouse(side: Side): void {
   side.furnish('bed', 4, UPPER_FLOOR, 15, M.x1 - h, UPPER_FLOOR + 0.6, 17, 'wood'); // front bedroom
   side.furnish('bed-large', 3.5, UPPER_FLOOR, 27, M.x1 - h, UPPER_FLOOR + 0.6, 29.5, 'wood'); // back bedroom
   side.furnish('dresser', -1.5, UPPER_FLOOR, 22.9, 0, UPPER_FLOOR + 1.2, 23.9, 'wood', true);
+
+  // Living-room coffee table & kitchen upper wall shelf (batched static geometry, clear of all doorways & spawns).
+  side.paint('table', () => {
+    const coffee = side.box(2.35, 0, 18.85, 4.65, 0.42, 19.65, 'wood');
+    b.decorateBox(coffee, [2.75, 0.42, Math.min(side.z(19.0), side.z(19.5))], [3.55, 0.455, Math.max(side.z(19.0), side.z(19.5))], 'trim');
+    const shelf = side.box(5.48, 1.66, 25.3, M.x1 - h - 0.01, 1.94, 29.7, 'wood');
+    // Subtle warm under-cabinet practical strip above the kitchen counter.
+    b.decorateBox(shelf, [5.56, 1.62, Math.min(side.z(25.8), side.z(29.2))], [5.78, 1.66, Math.max(side.z(25.8), side.z(29.2))], 'lamp.warm');
+  });
+
+  // Upstairs radio desk (tabletop + side legs + lower shelf) with vintage radio & warm glowing practical lamp.
+  side.paint('table', () => {
+    side.box(-1.88, UPPER_FLOOR + 0.72, 25.2, -1.18, UPPER_FLOOR + 0.78, 27.2, 'wood');
+    side.box(-1.86, UPPER_FLOOR, 25.24, -1.2, UPPER_FLOOR + 0.72, 25.34, 'wood');
+    side.box(-1.86, UPPER_FLOOR, 27.06, -1.2, UPPER_FLOOR + 0.72, 27.16, 'wood');
+    side.box(-1.84, UPPER_FLOOR + 0.22, 25.34, -1.32, UPPER_FLOOR + 0.27, 27.06, 'wood');
+  });
+  side.paint('radio.chassis', () => {
+    side.box(-1.82, UPPER_FLOOR + 0.78, 25.55, -1.42, UPPER_FLOOR + 1.06, 26.25, 'metal');
+    side.box(-1.62, UPPER_FLOOR + 0.78, 26.67, -1.54, UPPER_FLOOR + 1.04, 26.73, 'metal');
+  });
+  side.paint('lamp.warm', () => {
+    side.box(-1.42, UPPER_FLOOR + 0.86, 25.63, -1.4, UPPER_FLOOR + 0.98, 26.17, 'plastic');
+    side.box(-1.72, UPPER_FLOOR + 1.02, 26.55, -1.44, UPPER_FLOOR + 1.24, 26.85, 'plastic');
+  });
 
   // The yard: an air-conditioning unit behind the garage (a step up to its roof) and a raised bed along the east side.
   side.furnish('ac-unit', -15.5, 0, G.d1 + h, -14.5, 1.2, G.d1 + h + 1, 'metal');
@@ -1551,7 +1578,10 @@ export function buildSurvivalTown(): MapDefinition {
     // Out on the test range east-north-east of town, in full view over the rooftops; the siren is on the water tower.
     lighting: TOWN_LIGHT,
     scatter: { on: ['desert', 'soil'], within: { x0: -90, x1: 90, z0: -90, z1: 90 }, open: 160, walls: 40, seed: 7321 },
-    lamps: [],
+    lamps: [
+      { position: [-1.52, UPPER_FLOOR + 1.28, -26.7], color: [1.0, 0.72, 0.36], intensity: 14, range: 5.5 },
+      { position: [-1.52, UPPER_FLOOR + 1.28, 26.7], color: [1.0, 0.72, 0.36], intensity: 14, range: 5.5 },
+    ],
     nuke: { groundZero: GROUND_ZERO, siren: [-46, 19.5, 14], shot: NUKE_SHOT },
     train: null,
     ambience: ambience(populationSign),

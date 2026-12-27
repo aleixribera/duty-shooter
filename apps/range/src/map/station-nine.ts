@@ -644,6 +644,18 @@ function buildBunker(b: Builder): void {
   if (built.west[0]) b.decorateBox(built.west[0], [x0 - 0.04, 1.95, -1.6], [x0 + 0.02, 2.55, 0.2], 'vent');
   if (built.east[0]) b.decorateBox(built.east[0], [x1 - 0.02, 1.95, -1.6], [x1 + 0.04, 2.55, 0.2], 'vent');
   b.add([x0 + t, ceiling, z0 + t], [x1 - t, roof, z1 - t], 'concrete', { look: { side: 'bunker.inside', top: 'roof.flat', bottom: 'bunker.inside' } });
+  // Overhead warm practical light strips along the bunker ceiling (batched static geometry, zero extra draw calls).
+  for (const lz of [-3.2, -0.4]) {
+    b.add([-3.5, ceiling - 0.08, lz - 0.14], [3.5, ceiling - 0.01, lz + 0.14], 'metal', { look: 'lamp.cage' });
+    b.add([-3.35, ceiling - 0.095, lz - 0.08], [3.35, ceiling - 0.075, lz + 0.08], 'plastic', { look: 'lamp.glow' });
+  }
+  // Waiting-room benches tucked against the south interior wall between the two doors.
+  for (const [bx0, bx1] of [[-1.75, -0.18], [0.18, 1.75]] as const) {
+    const seat = block(b, bx0, bx1, 1.06, 1.54, 0.46, 'wood', 'crate');
+    b.add([bx0 + 0.04, 0.46, 1.46], [bx1 - 0.04, 0.9, 1.55], 'wood', { look: 'crate' });
+    b.decorateBox(seat, [bx0 + 0.06, 0.01, 1.12], [bx0 + 0.12, 0.44, 1.48], 'steel');
+    b.decorateBox(seat, [bx1 - 0.12, 0.01, 1.12], [bx1 - 0.06, 0.44, 1.48], 'steel');
+  }
   // The racks against each end wall, the console in the middle, facing north.
   for (const s of [-1, 1] as const) {
     const [a, c] = span(s, 4.95, x1 - t);

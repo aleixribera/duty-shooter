@@ -282,6 +282,9 @@ function buildRange(add: Add, labels: Label[]): void {
     if (d % 10 === 0) labels.push({ text: `${d}`, position: [-21.4, 0.5, -d], yaw: TOWARD_BENCH, size: 0.35 });
   }
   labels.push({ text: 'FIRING RANGE', position: [-42, 3.2, 7.88], yaw: Math.PI, size: 0.45, maxWidth: 2.7 });
+  // Shoot-to-Start 30 s Target Drill plate label (matches DRILL_START_PLATE in packages/fps-client/src/range-drill.ts).
+  labels.push({ text: 'TARGET DRILL', position: [-46.3, 1.88, -7.11], yaw: 0, size: 0.24, maxWidth: 1.35 });
+  labels.push({ text: 'SHOOT TO START', position: [-46.3, 1.62, -7.11], yaw: 0, size: 0.14, maxWidth: 1.35 });
 }
 
 /**

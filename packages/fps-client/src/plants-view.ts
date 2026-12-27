@@ -25,7 +25,7 @@ import {
   type Object3D,
 } from 'three/webgpu';
 import { groundLayerIndex, GROUND_LAYERS, groundTextures } from './ground-layers';
-import { foliageLit, openGroundLit } from './surface-materials';
+import { FOLIAGE_WIND, foliageLit, openGroundLit } from './surface-materials';
 import { PLANT_STRIDE, type PlantKind, type Plants } from './surfaces';
 import { PICTURE, keeps } from './quality';
 
@@ -167,6 +167,11 @@ export function hasFoliageSss(kind: PlantMaterialKind): boolean {
   return kind === 'leaf';
 }
 
+/** Whether a plant material kind receives TSL vertex wind sway: strictly foliage cards (`'leaf'`), keeping trunks, rocks, and buildings 100% rigid. */
+export function hasFoliageWindSway(kind: PlantMaterialKind): boolean {
+  return kind === 'leaf';
+}
+
 /**
  * The plants' materials: their own colours and occlusion, swaying from the
  * ground up, snow on what faces up.
@@ -234,19 +239,17 @@ function plantMaterial(kind: PlantMaterialKind, atlas: Texture | null, rockLayer
   } else {
     m = openGroundLit(mix(own, snow, up), glow ?? undefined) as typeof m;
   }
-  if (kind !== 'rock' && kind !== 'built') {
-    // The model's own height, before the instance's matrix (which three applies to positionLocal first).
-    const height = attribute<'vec3'>('position', 'vec3').y.max(0);
-    const phase = time.mul(1.3).add(extra.y);
-    const bend = height.mul(height).mul(extra.z);
-    let moved = positionLocal.add(vec3(sin(phase).mul(bend), float(0), cos(phase.mul(0.77)).mul(bend).mul(0.6)));
-    if (kind === 'leaf') {
-      // Leaves flutter along their plant's normal, each spot of the plant to its own beat; bark and stems (on the white cell) hold still.
-      const onCard = step(float(0.06), distance(uv(), vec2(SOLID_UV, SOLID_UV)));
-      const p = attribute<'vec3'>('position', 'vec3');
-      const beat = sin(time.mul(FLUTTER_RATE).add(p.x.mul(2.9)).add(p.z.mul(3.7)).add(p.y.mul(1.7)).add(extra.y));
-      moved = moved.add(normalLocal.mul(beat.mul(FLUTTER).mul(onCard)));
-    }
+  if (hasFoliageWindSway(kind)) {
+    // Height-weighted, world-phase-offset vertex sine sway strictly on foliage cards; trunks, rocks, and built structures stay 100% rigid.
+    const onCard = step(float(0.06), distance(uv(), vec2(SOLID_UV, SOLID_UV)));
+    const p = attribute<'vec3'>('position', 'vec3');
+    const height = p.y.max(0);
+    const phase = time.mul(FOLIAGE_WIND.rate).add(extra.y).add(positionWorld.x.mul(FOLIAGE_WIND.worldPhaseX)).add(positionWorld.z.mul(FOLIAGE_WIND.worldPhaseZ));
+    const bend = height.mul(height).mul(extra.z).mul(onCard);
+    let moved = positionLocal.add(vec3(sin(phase).mul(bend), float(0), cos(phase.mul(FOLIAGE_WIND.crossRatio)).mul(bend).mul(0.6)));
+    // Leaves flutter along their plant's normal, each spot of the plant to its own beat; bark and stems (on the white cell) hold still.
+    const beat = sin(time.mul(FLUTTER_RATE).add(p.x.mul(2.9)).add(p.z.mul(3.7)).add(p.y.mul(1.7)).add(extra.y));
+    moved = moved.add(normalLocal.mul(beat.mul(FLUTTER).mul(onCard)));
     m.positionNode = moved;
   }
   return m;

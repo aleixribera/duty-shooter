@@ -1,4 +1,5 @@
 import { ATTACHMENT_NAMES, SLOT_CHOICES, SLOT_MASTERY, STATS, isShellReload, isStock, moddedRow, slotsOf, type AttachmentId, type AttachmentSlot, type Attachments, type Loadout, type WeaponId, type WeaponRow } from '@duty-shooter/fps-core';
+import type { ReticleColour, ReticleShape } from '../customize';
 import { MASTERY_KILLS, masteryOf } from '../profile/model';
 
 /**
@@ -156,4 +157,38 @@ export function buildEffects(id: WeaponId, kit: Attachments): BuildEffects {
   if (first !== undefined && firstStock !== undefined && first !== firstStock) to(first > firstStock, `Full damage to ${Math.round(firstStock)} → ${Math.round(first)}${NB}m`);
   if (h.muzzleVelocity.value !== s.muzzleVelocity.value) to(h.muzzleVelocity.value > s.muzzleVelocity.value, `Round speed ${Math.round(s.muzzleVelocity.value)} → ${Math.round(h.muzzleVelocity.value)}${NB}m/s`);
   return { gains, costs };
+}
+
+/** Reticle preview display colours matching the in-optic emissive reticle glows. */
+export const RETICLE_SWATCH_COLOURS: Readonly<Record<ReticleColour, string>> = {
+  red: '#ff4238',
+  green: '#4ce868',
+  amber: '#ffb845',
+  cyan: '#52e0ff',
+  white: '#fbf6ec',
+};
+
+/**
+ * Compact inline SVG reticle preview swatch for the Loadout Editor:
+ * shows the exact reticle shape (`dot`, `ring`, `chevron`) and chosen colour
+ * inside a subtle optic lens housing so players see their pick immediately.
+ */
+export function reticlePreviewSvg(colour: ReticleColour, shape: ReticleShape): string {
+  const c = RETICLE_SWATCH_COLOURS[colour];
+  const glyph =
+    shape === 'dot'
+      ? `<circle cx="32" cy="32" r="3.2" fill="${c}" />`
+      : shape === 'ring'
+        ? `<circle cx="32" cy="32" r="10.5" fill="none" stroke="${c}" stroke-width="2" /><circle cx="32" cy="32" r="2.2" fill="${c}" />`
+        : `<polyline points="23,37 32,27 41,37" fill="none" stroke="${c}" stroke-width="2.2" stroke-linecap="square" stroke-linejoin="miter" /><circle cx="32" cy="34.5" r="1.5" fill="${c}" />`;
+  return (
+    `<svg class="ds-reticle-svg" viewBox="0 0 64 64" width="64" height="64" aria-hidden="true">` +
+    `<circle cx="32" cy="32" r="26" fill="none" stroke="currentColor" stroke-opacity="0.22" stroke-width="1.5" />` +
+    `<line x1="6" y1="32" x2="14" y2="32" stroke="currentColor" stroke-opacity="0.25" stroke-width="1" />` +
+    `<line x1="50" y1="32" x2="58" y2="32" stroke="currentColor" stroke-opacity="0.25" stroke-width="1" />` +
+    `<line x1="32" y1="6" x2="32" y2="14" stroke="currentColor" stroke-opacity="0.25" stroke-width="1" />` +
+    `<line x1="32" y1="50" x2="32" y2="58" stroke="currentColor" stroke-opacity="0.25" stroke-width="1" />` +
+    glyph +
+    `</svg>`
+  );
 }

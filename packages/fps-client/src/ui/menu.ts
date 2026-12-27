@@ -7,7 +7,7 @@ import { HUD_SCALE_LIMITS } from '../hud/scale';
 import { COLOUR_VISIONS, COLOUR_VISION_NAMES } from '../team-colours';
 import { SECTION_NAMES, SETTINGS_SCREEN_CSS, capChoices, crosshairPreview, sectionOrder, teamPreview, videoPreview, type VideoStatus } from './settings-screen';
 import { MODE_NAMES, connectionError, kitCard, loadoutOptions, lobbyTile, pauseActions, weaponCard, type LobbyInfo } from './model';
-import { buildEffects, gunsmithRows, openKit, rebuild, slotLock, withBuilds, type BuildEffects, type GunsmithChoice } from './gunsmith';
+import { buildEffects, gunsmithRows, openKit, rebuild, reticlePreviewSvg, slotLock, withBuilds, type BuildEffects, type GunsmithChoice } from './gunsmith';
 import { escapeHtml, hint, icon, installTheme } from './theme';
 import { copyText } from './clipboard';
 import { padMove, scrollArea } from './pad-focus';
@@ -194,6 +194,12 @@ export const MENU_CSS = `
 .ds-smith-row > .ds-label { margin: 0; color: var(--ds-text-2); }
 .ds-kit.ds-smith-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0; }
 .ds-kit.ds-smith-tiles .ds-mode { --ds-ch: 8px; min-height: 56px; padding: 8px 12px; }
+.ds-reticle-swatch { display: flex; align-items: center; gap: 12px; padding: 8px 12px; --ds-ch: 8px; color: var(--ds-text-2); margin-top: 2px; }
+.ds-reticle-swatch .ds-reticle-svg { width: 52px; height: 52px; flex: none; background: var(--ds-ink); border: 1px solid var(--ds-line-2); }
+.ds-reticle-swatch b { display: block; font-family: var(--ds-font-display); font-size: var(--ds-type-body); font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--ds-text); }
+.ds-reticle-swatch span { font-size: var(--ds-type-small); color: var(--ds-text-2); }
+.ds-gun .ds-reticle-card { display: flex; align-items: center; gap: 14px; margin-top: 10px; }
+.ds-gun .ds-reticle-card .ds-reticle-svg { width: 64px; height: 64px; flex: none; background: var(--ds-ink); border: 1px solid var(--ds-line-2); }
 /* The kept loadouts: three tiles, each its name and the guns it carries. */
 .ds-kit.ds-sets { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .ds-kit.ds-sets .ds-mode span { letter-spacing: 0.04em; text-transform: none; }
@@ -1423,10 +1429,82 @@ export class Menu {
     const optic = kit.optic;
     if (!optic) return;
     const opticName = ATTACHMENT_NAMES[optic];
-    const look = reticleOf(this.#settings.reticles, optic);
-    const setLook = (next: Partial<typeof look>) => this.#change({ reticles: { ...this.#settings.reticles, [optic]: { ...reticleOf(this.#settings.reticles, optic), ...next } } });
-    row('Reticle', () => RETICLE_COLOURS.map((c): Tile => ({ name: RETICLE_COLOUR_NAMES[c], detail: opticName, locked: false, on: look.colour === c, note: `The ${opticName}'s reticle glows ${RETICLE_COLOUR_NAMES[c].toLowerCase()} on every gun that carries it.`, pick: () => setLook({ colour: c }), preview: () => turn(id, kitNow()) })));
-    row('Shape', () => RETICLE_SHAPES.map((sh): Tile => ({ name: RETICLE_SHAPE_NAMES[sh], detail: opticName, locked: false, on: look.shape === sh, note: `The ${opticName} shows a ${RETICLE_SHAPE_NAMES[sh].toLowerCase()} on every gun that carries it.`, pick: () => setLook({ shape: sh }), preview: () => turn(id, kitNow()) })));
+    const currentLook = () => reticleOf(this.#settings.reticles, optic);
+    const swatchRow = h('div', '', 'ds-smith-row');
+    const swatch = h('div', '', 'ds-reticle-swatch ds-plate');
+    const paintSwatch = (look: ReturnType<typeof currentLook>) => {
+      swatch.innerHTML =
+        reticlePreviewSvg(look.colour, look.shape) +
+        `<div><b>${escapeHtml(`${RETICLE_COLOUR_NAMES[look.colour]} ${RETICLE_SHAPE_NAMES[look.shape]}`)}</b><span>${escapeHtml(opticName)} reticle preview</span></div>`;
+    };
+    paintSwatch(currentLook());
+    swatchRow.append(h('span', 'Preview', 'ds-label'), swatch);
+    const showReticleCard = (label: string, name: string, note: string, look: ReturnType<typeof currentLook>) => {
+      paintSwatch(look);
+      card.innerHTML =
+        `<div class="ds-label">${escapeHtml(`${gunName} · ${label}`)}</div>` +
+        `<div class="name">${escapeHtml(name)}</div>` +
+        `<div class="ds-reticle-card">${reticlePreviewSvg(look.colour, look.shape)}<p class="role">${escapeHtml(note)}</p></div>`;
+    };
+    const setLook = (next: Partial<ReturnType<typeof currentLook>>) => {
+      const updated = { ...currentLook(), ...next };
+      this.#change({ reticles: { ...this.#settings.reticles, [optic]: updated } });
+      paintSwatch(updated);
+    };
+    const reticleRow = (label: string, tilesOf: () => readonly (Tile & { readonly look: ReturnType<typeof currentLook> })[]) => {
+      const line = h('div', '', 'ds-smith-row');
+      const tiles = h('div', '', 'ds-kit ds-smith-tiles');
+      tiles.setAttribute('role', 'group');
+      tiles.setAttribute('aria-label', `${gunName} ${label.toLowerCase()}`);
+      line.append(h('span', label, 'ds-label'), tiles);
+      for (const t of tilesOf()) {
+        const b = h('button', '', `ds-mode${t.on ? ' on' : ''}`) as HTMLButtonElement;
+        b.type = 'button';
+        b.setAttribute('aria-pressed', String(t.on));
+        b.innerHTML = `<b>${escapeHtml(t.name)}</b><span>${escapeHtml(t.detail)}</span>`;
+        const show = () => {
+          t.preview();
+          showReticleCard(label, t.name, t.note, t.look);
+        };
+        b.addEventListener('click', () => {
+          t.pick();
+          for (const o of tiles.children) {
+            o.classList.toggle('on', o === b);
+            o.setAttribute('aria-pressed', String(o === b));
+          }
+          showReticleCard(label, t.name, t.note, currentLook());
+        });
+        b.addEventListener('focus', show);
+        b.addEventListener('mouseenter', show);
+        tiles.append(b);
+      }
+      box.append(line);
+    };
+    reticleRow('Reticle', () =>
+      RETICLE_COLOURS.map((c) => ({
+        name: RETICLE_COLOUR_NAMES[c],
+        detail: opticName,
+        locked: false,
+        on: currentLook().colour === c,
+        note: `The ${opticName}'s reticle glows ${RETICLE_COLOUR_NAMES[c].toLowerCase()} on every gun that carries it.`,
+        look: { ...currentLook(), colour: c },
+        pick: () => setLook({ colour: c }),
+        preview: () => turn(id, kitNow()),
+      })),
+    );
+    reticleRow('Shape', () =>
+      RETICLE_SHAPES.map((sh) => ({
+        name: RETICLE_SHAPE_NAMES[sh],
+        detail: opticName,
+        locked: false,
+        on: currentLook().shape === sh,
+        note: `The ${opticName} shows a ${RETICLE_SHAPE_NAMES[sh].toLowerCase()} on every gun that carries it.`,
+        look: { ...currentLook(), shape: sh },
+        pick: () => setLook({ shape: sh }),
+        preview: () => turn(id, kitNow()),
+      })),
+    );
+    box.append(swatchRow);
   }
 
   /** Gun `id` wears `camo` from now on (null: its own finish). */

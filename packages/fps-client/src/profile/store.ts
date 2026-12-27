@@ -1,4 +1,4 @@
-import { PROFILE_KEY, RETIRED_PROFILE_KEYS, applyCourse, applyMatch, dateKey, emptyProfile, profileName, readProfile, readSaveCode, saveCode, type MatchGain, type MatchRecord, type Profile } from './model';
+import { PROFILE_KEY, RETIRED_PROFILE_KEYS, applyCourse, applyDrill, applyMatch, dateKey, emptyProfile, profileName, readProfile, readSaveCode, saveCode, type MatchGain, type MatchRecord, type Profile } from './model';
 
 /** Where a Profile is kept: browser storage, or anything that reads and writes one string. */
 export interface ProfileStorage {
@@ -56,6 +56,15 @@ export class ProfileStore {
     this.#profile = applyCourse(before, seconds);
     if (this.#profile !== before || stored === null) this.#write();
     return before.courseBest;
+  }
+
+  /** Takes a finished Practice Range Target Drill score: returns the best score held before it, saving if beaten. */
+  bankDrill(score: number): number | null {
+    const stored = this.#unsaved ? null : this.#read();
+    const before = stored ?? this.#profile;
+    this.#profile = applyDrill(before, score);
+    if (this.#profile !== before || stored === null) this.#write();
+    return before.drillBest;
   }
 
   /** This Profile as a save code, to carry to another browser. */

@@ -1,4 +1,4 @@
-import { clamp, float, floor, luminance, materialColor, materialRoughness, mix, mx_fractal_noise_float, positionGeometry, step, vec3 } from 'three/tsl';
+import { abs, clamp, float, floor, luminance, materialColor, materialRoughness, mix, mx_fractal_noise_float, positionGeometry, smoothstep, step, vec3 } from 'three/tsl';
 import type { Material, Mesh, Object3D } from 'three/webgpu';
 import type { CamoId } from '../customize';
 
@@ -36,6 +36,29 @@ function painted(material: Material): boolean {
   return PAINTED.has(material.name.replace(/\.\d+$/, ''));
 }
 
+/** Prestige brushed gold camo tuning: anisotropic brushed metallic grain + blackened engraved contrast. */
+export const GOLD_CAMO_SPEC = {
+  /** Base satin 24k gold (linear RGB). */
+  satin: [0.96, 0.69, 0.24] as Rgb,
+  /** Bright brushed highlight gold (linear RGB). */
+  bright: [1.0, 0.84, 0.42] as Rgb,
+  /** Deep blackened-bronze engraved filigree recess (linear RGB). */
+  engraved: [0.14, 0.095, 0.035] as Rgb,
+  /** Anisotropic stretch along the gun's axis (X/Y fine grain, Z stretched along barrel/receiver). */
+  brushStretch: [62, 62, 11] as const,
+  /** Roughness on brushed satin gold flats vs matte darkened engraving. */
+  satinRoughness: 0.18,
+  engravedRoughness: 0.54,
+  /** Metalness on gold flats vs darkened enamel engraving. */
+  satinMetalness: 0.98,
+  engravedMetalness: 0.35,
+} as const;
+
+/** Whether `camo` uses the prestige brushed anisotropic gold + dark engraving shader path. */
+export function isBrushedGoldCamo(camo: CamoId): boolean {
+  return camo === 'gold';
+}
+
 /** `base` painted in `camo`; made once per material and camo. */
 function camoMaterial(base: Material, camo: CamoId): Material {
   let byCamo = made.get(base);
@@ -50,16 +73,38 @@ function camoMaterial(base: Material, camo: CamoId): Material {
   const tint = base.userData['tint'] as Rgb | undefined;
   const reference = tint ? Math.max(0.02, 0.2126 * tint[0] + 0.7152 * tint[1] + 0.0722 * tint[2]) : REFERENCE;
   const shade = clamp(luminance(surface.rgb).div(reference), 0.5, 1.6);
-  const p = spec.digital ? floor(positionGeometry.mul(SCALE * 6)).div(6) : positionGeometry.mul(SCALE);
-  const a = mx_fractal_noise_float(p, 3, 2.0, 0.5);
-  const b = mx_fractal_noise_float(p.mul(1.9).add(vec3(17.3, 4.1, 9.7)), 3, 2.0, 0.5);
-  const [c0, c1, c2, c3] = spec.colours.map((c) => vec3(c[0], c[1], c[2]));
-  let colour = mix(c0!, c1!, step(0.06, a));
-  colour = mix(colour, c2!, step(0.16, b));
-  colour = mix(colour, c3!, step(0.3, a.negate()));
-  m.colorNode = colour.mul(shade);
-  m.metalnessNode = float(spec.metal ? 1 : 0.06);
-  if (spec.metal) m.roughnessNode = materialRoughness.mul(0.5).add(0.08);
+  if (isBrushedGoldCamo(camo)) {
+    // Brushed anisotropic grain stretched along the weapon's length + dark engraved filigree contrast.
+    const brushedP = positionGeometry.mul(vec3(...GOLD_CAMO_SPEC.brushStretch));
+    const grain = mx_fractal_noise_float(brushedP, 3, 2.2, 0.52).mul(0.5).add(0.5);
+    const fineGrain = mx_fractal_noise_float(brushedP.mul(vec3(2.4, 2.4, 0.7)).add(vec3(5.1, 11.3, 2.7)), 2, 2.0, 0.5).mul(0.5).add(0.5);
+    const brush = clamp(grain.mul(0.65).add(fineGrain.mul(0.35)), 0, 1);
+    // High-contrast engraved scrollwork bands cutting sharply across the satin gold finish.
+    const scrollA = mx_fractal_noise_float(positionGeometry.mul(22).add(vec3(3.7, 8.2, 1.9)), 3, 2.1, 0.55);
+    const scrollB = mx_fractal_noise_float(positionGeometry.mul(36).add(vec3(14.1, 2.5, 9.3)), 2, 2.0, 0.5);
+    const ridge = abs(scrollA.add(scrollB.mul(0.45)));
+    const engraved = float(1).sub(smoothstep(0.04, 0.105, ridge));
+    const goldTone = mix(vec3(...GOLD_CAMO_SPEC.satin), vec3(...GOLD_CAMO_SPEC.bright), brush);
+    const colour = mix(goldTone, vec3(...GOLD_CAMO_SPEC.engraved), engraved.mul(0.88));
+    m.colorNode = colour.mul(shade);
+    m.metalnessNode = mix(float(GOLD_CAMO_SPEC.satinMetalness), float(GOLD_CAMO_SPEC.engravedMetalness), engraved);
+    m.roughnessNode = mix(
+      clamp(materialRoughness.mul(0.32).add(GOLD_CAMO_SPEC.satinRoughness).add(brush.sub(0.5).mul(0.08)), 0.12, 0.34),
+      float(GOLD_CAMO_SPEC.engravedRoughness),
+      engraved,
+    );
+  } else {
+    const p = spec.digital ? floor(positionGeometry.mul(SCALE * 6)).div(6) : positionGeometry.mul(SCALE);
+    const a = mx_fractal_noise_float(p, 3, 2.0, 0.5);
+    const b = mx_fractal_noise_float(p.mul(1.9).add(vec3(17.3, 4.1, 9.7)), 3, 2.0, 0.5);
+    const [c0, c1, c2, c3] = spec.colours.map((c) => vec3(c[0], c[1], c[2]));
+    let colour = mix(c0!, c1!, step(0.06, a));
+    colour = mix(colour, c2!, step(0.16, b));
+    colour = mix(colour, c3!, step(0.3, a.negate()));
+    m.colorNode = colour.mul(shade);
+    m.metalnessNode = float(spec.metal ? 1 : 0.06);
+    if (spec.metal) m.roughnessNode = materialRoughness.mul(0.5).add(0.08);
+  }
   m.name = base.name;
   byCamo.set(camo, m);
   return m;

@@ -50,7 +50,7 @@ import { sunShadowFilter } from './sun-shadow';
 import { tilesLoaded } from './surface-tiles';
 import { groundLoaded } from './ground-layers';
 import { PlantsView } from './plants-view';
-import { currentLighting, grimeMaterial, lightmapNode, lightmapTexture, ProbeField, probeLit, reflectedSky, setShadowReach, showLighting, shownLighting, showSkyField, showsWorld, showWorld, skyFieldMap, type SkyFieldMap, surfaceMaterial, useLighting } from './surface-materials';
+import { currentLighting, grassTuftWindNode, grimeMaterial, lightmapNode, lightmapTexture, ProbeField, probeLit, reflectedSky, setShadowReach, showLighting, shownLighting, showSkyField, showsWorld, showWorld, skyFieldMap, type SkyFieldMap, surfaceMaterial, useLighting } from './surface-materials';
 import { lastMinuteLighting } from './last-minute';
 import { buildSkyField } from './sky-field';
 import { SurfaceHits } from './surface-hit';
@@ -322,7 +322,7 @@ const _sunAt = new Vector3();
  * so dusk/dawn lamps visibly bathe the ground below them in warm light without per-lamp point-light cost.
  */
 function lampLightPools(lamps: readonly Lamp[]): InstancedMesh | null {
-  const elevated = lamps.filter((l) => l.position[1] >= 2.2);
+  const elevated = lamps.filter((l) => l.position[1] >= 2.2 && l.range >= 8);
   if (elevated.length === 0) return null;
   const geometry = new PlaneGeometry(2, 2);
   geometry.rotateX(-Math.PI / 2);
@@ -374,7 +374,7 @@ function lampLightPools(lamps: readonly Lamp[]): InstancedMesh | null {
  * so warm floor pools visibly connect to their glowing fixtures (2 static instanced draw calls total).
  */
 function lampLightBeams(lamps: readonly Lamp[]): InstancedMesh[] {
-  const elevated = lamps.filter((l) => l.position[1] >= 2.2);
+  const elevated = lamps.filter((l) => l.position[1] >= 2.2 && l.range >= 8);
   if (elevated.length === 0) return [];
   const out: InstancedMesh[] = [];
   const m = new Matrix4();
@@ -535,6 +535,7 @@ function lawnEdgeTufts(layout: SurfaceLayout, solids: readonly Solid[]): Instanc
   geom.setAttribute('tuftTint', tintAttr);
   const mat = new MeshStandardNodeMaterial({ roughness: 0.94, metalness: 0, side: DoubleSide });
   mat.colorNode = attribute<'vec3'>('tuftTint', 'vec3');
+  mat.positionNode = grassTuftWindNode();
   const mesh = new InstancedMesh(geom, mat, placements.length);
   mesh.name = 'lawn-edge-tufts';
   mesh.castShadow = false;

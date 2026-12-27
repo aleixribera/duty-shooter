@@ -1,5 +1,6 @@
 import { GUN_GAME_KILLS_PER_GUN, GUN_GAME_LADDER_LENGTH, LOBBY_MODES, PERK_IDS, STATS, TACTICAL_IDS, WEAPON_IDS, hvbBots, rangeDamage, slotWeapons, teamMode, type GrenadeId, type LobbyState, type PerkId, type TacticalId, type MatchResult, type Medal, type ModeId, type ObjectiveState, type Phase, type PlayerId, type Score, type TeamScore, type WeaponId, gunGameLevel } from '@duty-shooter/fps-core';
 import type { Action } from '../settings';
+export { matchCommendations, type Commendation } from '../profile/model';
 
 /** What the lobby status endpoint reports, shown on the Play Online tile. */
 export interface LobbyInfo {

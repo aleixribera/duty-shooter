@@ -30,6 +30,7 @@ import {
   normalView,
   positionView,
   normalWorld,
+  positionLocal,
   positionWorld,
   positionWorldDirection,
   pow,
@@ -1034,6 +1035,37 @@ export const FOLIAGE_SSS = {
   /** Share of backlit transmission retained under sky-field canopy occlusion. */
   fieldFloor: 0.22,
 } as const;
+
+/** Lightweight height-weighted, world-phase-offset TSL vertex wind sway parameters for foliage cards and edge grass tufts. */
+export const FOLIAGE_WIND = {
+  /** Primary breeze angular speed (rad/s) for canopy foliage cards. */
+  rate: 1.3,
+  /** Secondary cross-axis breeze ratio so motion never looks mechanical. */
+  crossRatio: 0.77,
+  /** World-space phase offsets (rad/m) so neighboring crowns and tufts sway out of phase. */
+  worldPhaseX: 0.23,
+  worldPhaseZ: 0.31,
+  /** Grass-tuft breeze speed (rad/s) and tip displacement per metre of blade height (m). */
+  grassRate: 2.1,
+  grassAmplitude: 0.085,
+} as const;
+
+/** Pure scalar height weight for vertex wind sway: 0 at/below ground level (roots pinned), growing quadratically with height. */
+export function foliageWindWeight(height: number): number {
+  const h = Math.max(0, height);
+  return h * h;
+}
+
+/**
+ * Zero-draw-call TSL vertex sine sway for static instanced grass tufts (`lawnEdgeTufts`):
+ * blade roots at `y = 0` stay pinned while tips sway smoothly with a world-space phase offset.
+ */
+export function grassTuftWindNode(): Node {
+  const h = attribute<'vec3'>('position', 'vec3').y.max(0);
+  const weight = h.mul(h).mul(FOLIAGE_WIND.grassAmplitude * 4.5);
+  const phase = time.mul(FOLIAGE_WIND.grassRate).add(positionWorld.x.mul(FOLIAGE_WIND.worldPhaseX)).add(positionWorld.z.mul(FOLIAGE_WIND.worldPhaseZ));
+  return positionLocal.add(vec3(sin(phase).mul(weight), float(0), cos(phase.mul(FOLIAGE_WIND.crossRatio)).mul(weight).mul(0.65))) as unknown as Node;
+}
 
 /**
  * Foliage's light (ticket 62): leaves are thin and many, so a crown is lit as

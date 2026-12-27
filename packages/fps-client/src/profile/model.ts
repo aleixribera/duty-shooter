@@ -61,6 +61,8 @@ export interface Profile {
   readonly daily: Daily;
   /** The best time (s) through the Practice Range's Course, or null before a first finish. */
   readonly courseBest: number | null;
+  /** The highest score in the Practice Range's 30 s Target Drill, or null before a first finish. */
+  readonly drillBest: number | null;
   /** The name this player goes by online (PLAN item 9c), at most 16 characters; empty until the first Play Online asks for it. */
   readonly name: string;
 }
@@ -73,6 +75,7 @@ export function emptyProfile(): Profile {
     weapons: {},
     daily: { date: '', progress: {} },
     courseBest: null,
+    drillBest: null,
     name: '',
   };
 }
@@ -380,6 +383,54 @@ function masteryGains(profile: Profile, match: MatchRecord, limit = 3): MasteryG
   return out.sort((a, b) => up(b) - up(a) || b.kills - a.kills).slice(0, limit);
 }
 
+/** A real post-match commendation derived strictly from actual match stats (zero invented numbers). */
+export interface Commendation {
+  readonly id: 'unstoppable' | 'sharpshooter' | 'wallbanger' | 'closeQuarters' | 'clutchSurvivor' | 'longRange' | 'oneTap' | 'backbone';
+  readonly title: string;
+  readonly detail: string;
+}
+
+/**
+ * Derives up to `limit` post-match commendations strictly from real `MatchRecord` numbers.
+ * Returns an empty list when no commendation threshold is met.
+ */
+export function matchCommendations(match: MatchRecord, limit = 3): Commendation[] {
+  const out: Commendation[] = [];
+  if (match.bestStreak >= 5) {
+    out.push({ id: 'unstoppable', title: 'Unstoppable', detail: `${match.bestStreak} kill streak` });
+  }
+  const hsRate = match.kills > 0 ? match.headshots / match.kills : 0;
+  if (match.headshots >= 4 || (match.headshots >= 3 && hsRate >= 0.4)) {
+    out.push({ id: 'sharpshooter', title: 'Sharpshooter', detail: `${match.headshots} headshots (${Math.round(hsRate * 100)}%)` });
+  }
+  const wallbangs = Math.max(0, Math.floor(match.reasons.wallbang ?? 0));
+  if (wallbangs >= 1) {
+    out.push({ id: 'wallbanger', title: 'Wallbanger', detail: `${wallbangs} wallbang${wallbangs > 1 ? 's' : ''}` });
+  }
+  const pointBlanks = Math.max(0, Math.floor(match.reasons.pointBlank ?? 0));
+  if (pointBlanks >= 2) {
+    out.push({ id: 'closeQuarters', title: 'Close Quarters', detail: `${pointBlanks} point-blank kills` });
+  }
+  const survivors = Math.max(0, Math.floor(match.reasons.survivor ?? 0));
+  if (survivors >= 1) {
+    out.push({ id: 'clutchSurvivor', title: 'Clutch Survivor', detail: `${survivors} survivor kill${survivors > 1 ? 's' : ''}` });
+  } else if (match.kills >= 5 && match.deaths === 0) {
+    out.push({ id: 'clutchSurvivor', title: 'Clutch Survivor', detail: `${match.kills} kills · 0 deaths` });
+  }
+  const longShots = Math.max(0, Math.floor(match.reasons.longShot ?? 0));
+  if (longShots >= 2) {
+    out.push({ id: 'longRange', title: 'Long-Range', detail: `${longShots} long shots` });
+  }
+  const oneShots = Math.max(0, Math.floor(match.reasons.oneShot ?? 0));
+  if (oneShots >= 2) {
+    out.push({ id: 'oneTap', title: 'One Shot', detail: `${oneShots} one-shot kills` });
+  }
+  if (match.assists >= 4) {
+    out.push({ id: 'backbone', title: 'Team Backbone', detail: `${match.assists} assists` });
+  }
+  return out.slice(0, Math.max(0, limit));
+}
+
 /** What one match did to the Profile: the end screen's "Your match" strip. */
 export interface MatchGain {
   readonly score: number;
@@ -398,6 +449,8 @@ export interface MatchGain {
   readonly unlocks: readonly WeaponId[];
   /** The guns this match's kills moved along their Mastery, most kills first. */
   readonly mastery: readonly MasteryGain[];
+  /** Real post-match commendations earned from this match's stats. */
+  readonly commendations: readonly Commendation[];
 }
 
 /** The Profile after `match`, played on local day `date`, and what it gained. */
@@ -431,6 +484,7 @@ export function applyMatch(profile: Profile, match: MatchRecord, date: string): 
   const next: Profile = {
     version: PROFILE_VERSION,
     courseBest: profile.courseBest,
+    drillBest: profile.drillBest,
     name: profile.name,
     xp: profile.xp + xp,
     stats: {
@@ -452,7 +506,7 @@ export function applyMatch(profile: Profile, match: MatchRecord, date: string): 
   };
   const before = rankOf(profile.xp);
   const after = rankOf(next.xp);
-  return { profile: next, gain: { score, bonus, challengeXp, xp, before, after, rankUp: after.rank > before.rank, challenges, unlocks: gunsOpened(profile.xp, next.xp), mastery: masteryGains(profile, match) } };
+  return { profile: next, gain: { score, bonus, challengeXp, xp, before, after, rankUp: after.rank > before.rank, challenges, unlocks: gunsOpened(profile.xp, next.xp), mastery: masteryGains(profile, match), commendations: matchCommendations(match) } };
 }
 
 /* ---------- Reading what storage holds ---------- */
@@ -491,9 +545,11 @@ export function parseProfile(raw: unknown): Profile {
   }
   const best = count(s['royaleBest']);
   const course = r['courseBest'];
+  const drill = count(r['drillBest']);
   return {
     version: PROFILE_VERSION,
     courseBest: typeof course === 'number' && Number.isFinite(course) && course > 0 ? course : null,
+    drillBest: drill > 0 ? drill : null,
     name: profileName(r['name']),
     xp: count(r['xp']),
     stats: {
@@ -518,6 +574,13 @@ export function parseProfile(raw: unknown): Profile {
 /** `profile` with a Course run of `seconds` taken in: its best time if it beats the one held. */
 export function applyCourse(profile: Profile, seconds: number): Profile {
   return profile.courseBest !== null && profile.courseBest <= seconds ? profile : { ...profile, courseBest: seconds };
+}
+
+/** `profile` with a Practice Range Target Drill score taken in: its best score if it beats the one held. */
+export function applyDrill(profile: Profile, score: number): Profile {
+  const s = Math.max(0, Math.floor(score));
+  if (s <= 0) return profile;
+  return profile.drillBest !== null && profile.drillBest >= s ? profile : { ...profile, drillBest: s };
 }
 
 /** A Profile from the text storage holds: unreadable text is a new Profile. */

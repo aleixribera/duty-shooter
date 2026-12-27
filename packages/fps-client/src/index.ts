@@ -38,3 +38,5 @@ export { buildArms } from './viewmodel/arms';
 export type { ArmsModel } from './viewmodel/arms';
 export { COURSE_LIMIT, CourseRun, courseDelta, courseGrade, courseTime } from './course-run';
 export type { CourseBox, CourseEvent, CourseGates, CourseGrade, CoursePar } from './course-run';
+export { DRILL_DURATION, DRILL_PAR, DRILL_POINTS, DRILL_RESULT_SECONDS, DRILL_START_PLATE, DRILL_TARGETS, DrillHud, RangeDrill, drillGrade, drillHudHtml, drillTargetBoxes, rayHitsBox } from './range-drill';
+export type { DrillBox, DrillFace, DrillGrade, DrillHitResult, DrillPar, DrillResult, DrillSnapshot, DrillTargetSpec } from './range-drill';

@@ -105,6 +105,8 @@ import type { KitPlatesState } from './hud/loadout-plates';
 import { camoOn } from './customize';
 import { CourseRun, courseGrade, type CourseGates } from './course-run';
 import { CourseClockView, RESULT_SECONDS, type CourseFace } from './hud/course-clock';
+import { DRILL_RESULT_SECONDS, DRILL_START_PLATE, DrillHud, RangeDrill, rayHitsBox, type DrillFace, type DrillSnapshot } from './range-drill';
+import { RangeDrillView } from './range-drill-view';
 import { MatchLog, type RecapLookup } from './ui/recap';
 import type { SpectateInput } from './input';
 import type { RoyaleHudState } from './hud/royale-hud';
@@ -308,11 +310,15 @@ export class Game {
   readonly #loadoutStation: GameOptions['loadoutStation'];
   readonly #rangeLanesWestOf: number | null;
   readonly #course: { readonly gates: CourseGates; readonly run: CourseRun; readonly clock: CourseClockView } | null;
+  readonly #drill: { readonly run: RangeDrill; readonly view: RangeDrillView; readonly hud: DrillHud } | null;
   readonly #profileStore: ProfileStore | null;
   /** The Course's best time as this session knows it (the Profile's, or the session's own without one). */
   #courseBest: number | null = null;
+  /** The 30 s Target Drill's best score as this session knows it. */
+  #drillBest: number | null = null;
   /** A finished run's result while it is held up, and the sim time it goes. */
   #courseResult: { readonly face: CourseFace; readonly until: number } | null = null;
+  #drillResult: { readonly face: DrillFace; readonly until: number } | null = null;
   /** The map's Outposts zones, for their markers. */
   readonly #zones: readonly Zone[];
   /** The map's Charge sites, for their markers. */
@@ -529,6 +535,7 @@ export class Game {
     this.#keeper = new MatchKeeper(options.profile ?? null);
     this.#profileStore = options.profile ?? null;
     this.#courseBest = this.#profileStore?.profile.courseBest ?? null;
+    this.#drillBest = this.#profileStore?.profile.drillBest ?? null;
     this.#indoorZones = options.content.indoorZones;
     this.#zones = options.content.zones ?? [];
     this.#sites = options.content.sites ?? [];
@@ -567,6 +574,13 @@ export class Game {
     this.hud = new Hud(document.body);
     this.hud.setMinimapWorld('current', options.world);
     this.#course = options.course ? { gates: options.course, run: new CourseRun(options.course), clock: new CourseClockView(this.hud.root) } : null;
+    if (this.#rangeLanesWestOf !== null) {
+      const view = new RangeDrillView();
+      this.#worldView.scene.add(view.root);
+      this.#drill = { run: new RangeDrill(), view, hud: new DrillHud(this.hud.root) };
+    } else {
+      this.#drill = null;
+    }
     if (options.content.places && options.content.terrain) this.hud.setIsland({ terrain: options.content.terrain, colors: options.content.terrainColors ?? [0x808080], places: options.content.places });
     this.hud.visible = false;
     // A game starts paused (`#paused`), its HUD with it.
@@ -1364,6 +1378,8 @@ export class Game {
     if (!match || match.phase === 'playing') this.#myVote = null;
     this.#keepProfile(dt, driver);
     this.#course?.clock.paint(this.#courseFace());
+    this.#drill?.view.update(dt, this.#drill.run.activeIds, this.#drill.run.active);
+    this.#drill?.hud.paint(this.#drillFace());
     // The population sign: everyone in the lobby (at least you) and this match's kills.
     this.#worldView.setPopulation(Math.max(driver.scores.length, this.#cur ? 1 : 0), driver.scores.reduce((n, s) => n + s.kills, 0));
     const cam = this.#camera.camera;
@@ -1956,6 +1972,8 @@ export class Game {
   #newMatch(): void {
     this.#course?.run.reset();
     this.#courseResult = null;
+    this.#drill?.run.reset();
+    this.#drillResult = null;
     this.#keeper.begin();
     this.#gainShown = 0;
     this.#endStung = false;
@@ -2169,6 +2187,67 @@ export class Game {
     const pad = course.gates.start;
     if (p && p[0] >= pad.min[0] && p[0] <= pad.max[0] && p[1] >= pad.min[1] && p[1] <= pad.max[1] && p[2] >= pad.min[2] && p[2] <= pad.max[2]) return { kind: 'ready', best: this.#courseBest, par: course.gates.par };
     return null;
+  }
+
+  /** Starts the Practice Range 30 s Target Drill immediately (also triggered by shooting the TARGET DRILL plate). */
+  startRangeDrill(): boolean {
+    if (!this.#drill || this.#driver?.match) return false;
+    this.#drillResult = null;
+    this.#drill.run.start(this.#simTime);
+    return true;
+  }
+
+  /** Current Practice Range 30 s Target Drill snapshot, or null off the Practice Range. */
+  drillSnapshot(): DrillSnapshot | null {
+    return this.#drill ? this.#drill.run.snapshot(this.#simTime) : null;
+  }
+
+  #timeDrill(driver: GameDriver): void {
+    const drill = this.#drill;
+    if (!drill) return;
+    if (driver.match) {
+      drill.run.reset();
+      return;
+    }
+    const result = drill.run.update(this.#simTime);
+    if (!result) return;
+    const before = this.#profileStore ? this.#profileStore.bankDrill(result.score) : this.#drillBest;
+    if (result.score > 0 && (before === null || result.score > before)) this.#drillBest = result.score;
+    this.#drillResult = { face: { kind: 'result', result, before }, until: this.#simTime + DRILL_RESULT_SECONDS };
+    this.#play(result.score > 0 && (before === null || result.score > before) ? 'medal' : 'hitMarker');
+  }
+
+  #drillFace(): DrillFace | null {
+    const drill = this.#drill;
+    if (!drill || this.#driver?.match || this.#inShot) return null;
+    if (this.#drillResult && this.#simTime < this.#drillResult.until) return this.#drillResult.face;
+    this.#drillResult = null;
+    if (!drill.run.active) return null;
+    return { kind: 'running', snapshot: drill.run.snapshot(this.#simTime), best: this.#drillBest };
+  }
+
+  #onDrillShot(origin: Vec3, dir: Vec3): void {
+    const drill = this.#drill;
+    if (!drill || this.#driver?.match) return;
+    const startHit = rayHitsBox(origin, dir, DRILL_START_PLATE);
+    if (startHit !== null) {
+      const point: Vec3 = [origin[0] + dir[0] * startHit, origin[1] + dir[1] * startHit, origin[2] + dir[2] * startHit];
+      this.#drillResult = null;
+      drill.run.start(this.#simTime);
+      this.hud.hitMarker('hit');
+      this.#effects.impact(point, [0, 0, 1], 'metal');
+      this.#play('impact', { position: point, material: 'metal' });
+      this.#play('medal');
+      return;
+    }
+    if (!drill.run.active) return;
+    drill.run.recordShot(this.#simTime);
+    const hit = drill.run.shootRay(origin, dir, this.#simTime);
+    if (!hit) return;
+    this.hud.hitMarker(hitKind(false, hit.head, hit.points));
+    this.#effects.impact(hit.point, [0, 0, 1], 'metal');
+    this.#play('impact', { position: hit.point, material: 'metal' });
+    this.#play(hit.head ? 'headshotMarker' : 'hitMarker');
   }
 
   /** The range overlay shows on the firing range and the sniping lane (west of the course), on the Practice Range only. */
@@ -2417,6 +2496,7 @@ export class Game {
       this.#barrelHeat.reset();
     }
     this.#timeCourse(driver, self);
+    this.#timeDrill(driver);
     const firePressed = cmd.firePresses.length > 0 || ((cmd.buttons & Button.Fire) !== 0 && ((this.#cmd?.buttons ?? 0) & Button.Fire) === 0);
     this.#cmd = cmd;
     const use = (cmd.buttons & Button.Use) !== 0;
@@ -2599,6 +2679,7 @@ export class Game {
           this.#rangeStats.shot(this.#simTime);
           const tally = this.#rangeStats.tally;
           this.hud.setRangeTally(tally.fired, tally.landed);
+          this.#onDrillShot(e.origin, e.direction);
         } else {
           this.#play('gunshot', { position: e.origin, weapon: e.weapon, ...device, when: this.#when(tickStart, e.fraction) });
           const shooter = this.#playerById(e.shooter);
@@ -3042,6 +3123,8 @@ export class Game {
     this.#resizeObserver.disconnect();
     this.input.dispose();
     this.#course?.clock.dispose();
+    this.#drill?.hud.dispose();
+    this.#drill?.view.dispose();
     this.hud.dispose();
     this.#pipeline.dispose();
     this.#effects.dispose();

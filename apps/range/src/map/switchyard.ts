@@ -738,8 +738,15 @@ function buildSignalBox(b: Builder): void {
     flight(b, a, c, s.landing[1], s.top, half, floor, 8);
     block(b, a, c, s.top - 1, s.top, floor, 'brick', 'brick');
   }
-  // The lever frame upstairs, and the relay racks below.
+  // The lever frame upstairs, signal-box control console with warm practical desk lamp, and the relay racks below.
   block(b, 21.3, 23.0, -8.9, -8.4, 1.0, 'metal', 'steel', floor);
+  const consoleDesk = block(b, 24.4, 26.3, -8.9, -8.25, 0.92, 'wood', 'bench', floor);
+  b.add([24.55, floor + 0.92, -8.52], [25.65, floor + 1.14, -8.28], 'metal', { look: 'steel' });
+  b.add([24.65, floor + 1.0, -8.54], [25.55, floor + 1.07, -8.52], 'plastic', { look: 'lamp.glow' });
+  // Warm glowing practical desk lamp on the east end of the control console.
+  b.add([25.96, floor + 0.92, -8.64], [26.02, floor + 1.14, -8.58], 'metal', { look: 'lamp.post' });
+  b.add([25.84, floor + 1.12, -8.76], [26.14, floor + 1.32, -8.46], 'plastic', { look: 'lamp.glow' });
+  b.decorateBox(consoleDesk, [25.5, floor + 0.924, -8.86], [26.25, floor + 0.934, -8.3], 'lamp.glow');
   block(b, 25.0, 26.6, -8.8, -8.25, 2.0, 'metal', 'cabinet');
 }
 
