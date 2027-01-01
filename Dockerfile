@@ -3,8 +3,8 @@
 # runs on the builder's own platform: under emulation the bake would take many times longer.
 
 # The lighting bakes and the island's nav from an earlier build, each named by a hash of what it
-# was built from, so an unchanged map skips minutes of work. Empty here; CI passes the last
-# build's as the `buildcache` context (container.yaml), and the `buildcache-out` stage hands them back.
+# was built from, so an unchanged map skips minutes of work. Empty here; tools/release.sh passes the last
+# build's as the `buildcache` context, and the `buildcache-out` stage hands them back.
 FROM scratch AS buildcache
 
 FROM --platform=$BUILDPLATFORM node:24-alpine AS build
@@ -23,13 +23,13 @@ ARG VERSION=dev
 ENV VITE_VERSION=${VERSION}
 RUN npm run build -w @duty-shooter/range && npm run build -w @duty-shooter/server
 
-# What CI keeps for the next build (`--target buildcache-out --output type=local`); never the image.
+# What tools/release.sh keeps for the next build (`--target buildcache-out --output type=local`); never the image.
 FROM scratch AS buildcache-out
 COPY --from=build /src/apps/range/node_modules/.cache/ /
 
 # Runtime stage: the bundled server, its one npm dependency (ws) and the static client.
 FROM node:24-alpine
-# The release (`git describe`), passed in by CI and reported by /healthz.
+# The release (`git describe`), passed in by tools/release.sh and reported by /healthz.
 ARG VERSION=dev
 LABEL org.opencontainers.image.source="https://github.com/aleixribera/duty-shooter"
 LABEL org.opencontainers.image.description="Duty Shooter: browser FPS with an authoritative 60 Hz server"

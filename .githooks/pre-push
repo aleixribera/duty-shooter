@@ -1,7 +1,7 @@
 #!/bin/sh
 # Before code reaches main: the typecheck, the check a session's own pass skips most often. The soaks
-# (whole matches played out by bots) used to run here too, three to eight minutes a push; CI now runs
-# them in under two, and `promote` moves :latest only once they pass, so a failing soak can't go live.
+# (whole matches played out by bots) used to run here too, three to eight minutes a push; a release now runs
+# them before it makes an image (tools/release.sh), so a failing soak cannot go live.
 # Turned on per checkout with `git config core.hooksPath .githooks`. About 20 s, at idle priority.
 remote="$1"
 zero=0000000000000000000000000000000000000000
@@ -18,7 +18,7 @@ if ! printf '%s\n' "$files" | grep -qE '^(packages|apps)/|^(package(-lock)?\.jso
   exit 0
 fi
 # The checks play the working tree, not the commit. Code that is here but not in what you push (a file
-# staged by path and missed) passes them and fails CI, so name it; another session's edits show up too.
+# staged by path and missed) passes them and fails the release, so name it; another session's edits show up too.
 if [ -n "$pushed" ]; then
   differ=$( { git diff --name-only "$pushed" -- packages apps; git ls-files --others --exclude-standard -- packages apps; } | grep -E '\.(ts|tsx|mjs|js|json)$' | head -15)
   if [ -n "$differ" ]; then

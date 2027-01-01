@@ -2,7 +2,7 @@
 // a join with the right passphrase, a rejected wrong one and a refused
 // cross-site socket. With --lockout it also checks that repeated wrong
 // passphrases lock the address out; that locks out the machine running it for
-// ten minutes, so CI passes it and a check against the live server should not.
+// ten minutes, so tools/release.sh passes it and a check against the live server should not.
 // Without a passphrase it checks a public lobby instead: any join is welcome.
 // Usage: node scripts/smoke.mjs <base-url> [<passphrase>] [--lockout]
 import { WebSocket } from 'ws';

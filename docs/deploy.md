@@ -1,24 +1,25 @@
 # Deploying on the home server
 
-The game runs as one container: the authoritative server, which also serves the built client and the WebSocket endpoint (`/ws`) on the same origin. A Battle Royale plays in a second Node process inside it, which the server starts when the Battle Royale screen first asks for one and stops after 3 minutes empty; it takes its players' connections under `/royale/` on the same address, and a crash in it leaves Play Online playing (ADR 0009). CI builds the image and publishes it to GHCR. The home server pulls it by hand and runs it with Compose behind Tailscale Funnel on **HTTPS port 10000** (`https://<machine>.<tailnet>.ts.net:10000/`). The existing game on port 8443 and whatever is on 443 are not touched.
+The game runs as one container: the authoritative server, which also serves the built client and the WebSocket endpoint (`/ws`) on the same origin. A Battle Royale plays in a second Node process inside it, which the server starts when the Battle Royale screen first asks for one and stops after 3 minutes empty; it takes its players' connections under `/royale/` on the same address, and a crash in it leaves Play Online playing (ADR 0009). The image is tested and built at home. The home server pulls it by hand and runs it with Compose behind Tailscale Funnel on **HTTPS port 10000** (`https://<machine>.<tailnet>.ts.net:10000/`). The existing game on port 8443 and whatever is on 443 are not touched.
 
 The server runs **one public lobby** of up to 12 players (`MAX_PLAYERS`), in team deathmatch on Survival Town by default, that everyone with the link joins with just a name. The first person in is the host: in the lobby they pick the mode, the map (Survival Town or Switchyard, both held by the server), bots on or off (filling each side to the map's team size: 6v6 on Switchyard, 4v4 on Survival Town, capped by `MAX_BOTS_PER_TEAM`, default 6) or humans vs bots, and press Start; after every match everyone goes back to the lobby. `MAP` (`survival-town`, `switchyard` or `range`) and `MODE` (`tdm`, `ffa`, `outposts` or `charge`) in the stack's `.env` set the first map and mode, `TIME_LIMIT` (seconds) shortens every match, and `BOTS_PER_TEAM` (default 3) is the fill on a map without a team size of its own (0 starts the lobby with bots off): a person joining takes a bot's seat, and the bots leave with the last person, so an empty lobby stays empty. For no bots at all, set both `BOTS_PER_TEAM` and `MAX_BOTS_PER_TEAM` to 0 (the server refuses to start with a fill above the cap). Setting `PASSPHRASE` in the stack's `.env` turns it into a private server instead, where every player types the passphrase.
 
 Nothing secret lives in this repository. The player cap (and a passphrase, if you set one) are in the stack's `.env` on the server, and the public address lives only in the server's Funnel setup and a repository variable.
 
-## How the image is built
+## How a release is made
 
-`.github/workflows/container.yaml` runs on every push to `main` (and on `v*` tags, pull requests or by hand). Its jobs run side by side:
+Push to `main`: nothing else is needed. The project's main copy is on the home server (`origin`, `~/git/duty-shooter.git`), and a minute later the server sends the new commit to a test machine with `remote-test`, where [`tools/release.sh`](../tools/release.sh) runs, one step after the other:
 
-1. `test`: typechecks, validates `compose.yaml` and runs the whole suite (both tiers), split over eight runners.
-2. `image`: builds the image, runs it read-only with all capabilities dropped and checks it with `apps/server/scripts/smoke.mjs`. It runs two containers: one as a public lobby and one with a passphrase. The smoke test covers the page, `/healthz`, a join to the public lobby, a join with the passphrase, a rejected wrong passphrase, a refused cross-site socket and the passphrase lockout. It then publishes the image for amd64 and arm64 as `:sha-<commit>`, which nothing runs. The maps' lighting bakes and the island's nav are carried from one build to the next (the Dockerfile's `buildcache` stage), so a commit that leaves the maps alone skips minutes of baking.
-3. `promote`, once both passed: points `:latest` (a push to `main`) or `:vX.Y.Z` (a version tag) at that `:sha-<commit>` image, without building again. Only `main` moves `:latest`, so a release that pushes a commit and its tag together restarts the lobby once.
+1. The typecheck, and the changelog written from the history.
+2. The image, with podman. The maps' lighting bakes and the island's nav are kept on that machine from one build to the next (the Dockerfile's `buildcache` stage), so a commit that leaves the maps alone skips minutes of baking.
+3. The image is started read-only with all capabilities dropped and checked with `apps/server/scripts/smoke.mjs`, as a public lobby and again with a passphrase: the page, `/healthz`, a join to the public lobby, a join with the passphrase, a rejected wrong passphrase, a refused cross-site socket and the passphrase lockout.
+4. The whole suite, both tiers.
 
-A tag's run skips `test`: its commit is pushed to `main` with it, and that run tests it, so a broken commit fails one run (one email), not two. A pull request's run tests and smoke-tests and publishes nothing.
+If all of it passes, the image goes back to the server as one file, with no registry in between, and the lobby restarts on it when it is empty. It takes about five minutes, and twelve when the maps have to be baked. If something fails, the version that runs stays, and the server's Lab page says so after a second try. Push a commit and its tag together (`git push --follow-tags`), so the release carries the tag's number. A commit with `[skip ci]` in its message makes no release. The machine is the Fedora laptop, so a release waits while that is off.
+
+On the server, `hl release` says what is released and what waits, and `hl release duty-shooter` tries again at once. How it works inside: the `homelab` repository, `docs/ARCHITECTURE.md`, "A release".
 
 The smoke test joins with the protocol `/healthz` reports. From v1.3.1 to v1.3.8 it sent a hard-coded protocol number that the protocol bump had left behind, every release failed the smoke step, and the live lobby stayed on v1.3.0 while main moved on.
-
-The first time, make the package public (or log the server in to GHCR): GitHub → your profile → Packages → `duty-shooter` → Package settings → Change visibility.
 
 ## First install
 
@@ -27,12 +28,12 @@ On the server (`ssh homelab`):
 ```bash
 mkdir -p /opt/homelab/stacks/duty-shooter
 cd /opt/homelab/stacks/duty-shooter
-curl -fLO https://raw.githubusercontent.com/aleixribera/duty-shooter/main/compose.yaml
-curl -fL -o .env https://raw.githubusercontent.com/aleixribera/duty-shooter/main/.env.example
+git -C ~/git/duty-shooter.git show main:compose.yaml > compose.yaml
+git -C ~/git/duty-shooter.git show main:.env.example > .env
 chmod 600 .env
 nano .env        # optional: MAX_PLAYERS; leave PASSPHRASE empty for the public lobby
-docker compose pull
-docker compose up -d --wait
+hl release duty-shooter   # tests it and builds the image
+hl up duty-shooter
 curl -fsS -w '\n' http://127.0.0.1:3090/healthz
 ```
 
@@ -95,7 +96,7 @@ docker compose exec duty node server/report.mjs
 
 ## Pinning the live version
 
-The stack's `.env` can pin the image with `DUTY_IMAGE`. With a pin, `docker compose pull` and the auto-updater keep the container on that image whatever CI publishes.
+The stack's `.env` can pin the image with `DUTY_IMAGE`. With a pin, the auto-updater keeps the container on that image whatever is released. To go back without a pin: `hl release duty-shooter v2.3.0`, one of the five versions the server keeps.
 
 During the v2 arc (from 2026-10-27), the live lobby is pinned to the v1.3.9 image by digest, because v1.3.9 predates version-tagged images:
 
@@ -105,7 +106,7 @@ DUTY_IMAGE=ghcr.io/aleixribera/duty-shooter@sha256:6e38d814af6b4eb63d6266ac31356
 
 Every ticket of the arc is still tagged and published (`:vX.Y.Z`), but none of them reaches the lobby.
 
-**Releasing v2.0.0** is one step: set the line back to `DUTY_IMAGE=ghcr.io/aleixribera/duty-shooter:latest` (or delete it) and run `docker compose up -d --wait`. To pin any later release instead, use its tag, for example `DUTY_IMAGE=ghcr.io/aleixribera/duty-shooter:v2.0.0`.
+**Releasing v2.0.0** is one step: set the line back to `DUTY_IMAGE=localhost/duty-shooter:latest` (or delete it) and run `docker compose up -d --wait`. To pin any later release instead, use its tag, for example `DUTY_IMAGE=localhost/duty-shooter:v2.0.0`.
 
 ## Publish on Funnel port 10000
 

@@ -1,6 +1,8 @@
 services:
   duty:
-    image: ${DUTY_IMAGE:-ghcr.io/aleixribera/duty-shooter:latest}
+    # Made at home (docs/deploy.md, "How a release is made"), so there is no registry to pull it from.
+    image: ${DUTY_IMAGE:-localhost/duty-shooter:latest}
+    pull_policy: never
     restart: unless-stopped
     init: true
     ports:
