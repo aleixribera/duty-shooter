@@ -7,4 +7,5 @@ The game in its own window: an Electron shell that opens the live lobby (or a re
 - `offline.html`: shown when the lobby doesn't answer.
 - `scripts/bake-url.mjs`: writes the lobby address into `config.json` before `start` and `dist`.
 - `scripts/dist.mjs`: builds `dist/Duty-Shooter-Setup.exe`, versioned after the latest tag.
+- `scripts/publish.mjs`: puts that on the home server, where the Arcade serves it.
 - `scripts/smoke.mjs`: drives the app against a local server.

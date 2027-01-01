@@ -1,3 +1,4 @@
+# Switched off on GitHub since 1 January 2027: releases are made at home (docs/deploy.md). Kept as a way back.
 name: Publish game container
 
 # Three jobs: the suite (split over eight runners) and the image (built, smoke-tested and pushed

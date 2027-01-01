@@ -81,7 +81,7 @@ A scripted client that keeps time with `setInterval(…, 1000 / 60)` runs at 62.
 - `config.mjs` holds its decisions (which address, which links stay in the window) and `test/` checks them: `npm test` in `desktop/`, a second.
 - `npm run smoke` in `desktop/` drives the app against a local server, hidden, muted and with pointer lock stubbed: run `npm run build` in the root first, then `npm run smoke --prefix desktop`. Screenshots land in `.scratch/desktop/`.
 - The icon is rendered by `tools/icon/icon.py` in Blender into `desktop/build/icon.png`.
-- `config.json` (the lobby address, from `DUTY_URL` or `gh variable get LOBBY_URL`) is generated and git-ignored.
+- `config.json` (the lobby address, from `DUTY_URL`, remembered after the first time) is generated and git-ignored. `npm run dist`, then `npm run publish`, puts a new installer on the Arcade; only a change in `desktop/` needs one.
 
 ## Releases
 

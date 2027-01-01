@@ -1,3 +1,4 @@
+# Switched off on GitHub since 1 January 2027: releases are made at home (docs/deploy.md). Kept as a way back.
 name: Build the desktop app
 
 # The Windows installer (desktop/), attached to the release of each version tag

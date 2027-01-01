@@ -92,9 +92,9 @@ In dev the page also exposes `globalThis.duty` (`game`, `map`, `renderer`, `soun
 
 ## Desktop app
 
-`desktop/` wraps the game in a Windows app, so it opens in its own window with a Start menu entry and a taskbar icon instead of a browser tab. The app is a window onto the live game: same page, same server, same updates, nothing copied. It opens the lobby's address (the `LOBBY_URL` repository variable, built in; when that is the arcade portal, the game's own address from the portal's `/api/live`). If the home server doesn't answer it shows a page that retries.
+`desktop/` wraps the game in a Windows app, so it opens in its own window with a Start menu entry and a taskbar icon instead of a browser tab. The app is a window onto the live game: same page, same server, same updates, nothing copied. It opens the lobby's address (`DUTY_URL` when it is built, built in; when that is the arcade portal, the game's own address from the portal's `/api/live`). If the home server doesn't answer it shows a page that retries.
 
-Install it from the latest release that has one: [Duty-Shooter-Setup.exe](https://github.com/aleixribera/duty-shooter/releases/latest/download/Duty-Shooter-Setup.exe). It installs for your user only, without an admin prompt. The installer isn't signed, so the first time Windows shows "Windows protected your PC": **More info**, then **Run anyway**. Uninstall it from Settings → Apps.
+Install it from the Arcade, the page that lists the games: `/downloads/Duty-Shooter-Setup.exe` after its address. It installs for your user only, without an admin prompt. The installer isn't signed, so the first time Windows shows "Windows protected your PC": **More info**, then **Run anyway**. Uninstall it from Settings → Apps.
 
 In the app, **F11** toggles fullscreen and **F5** reloads (for "The game was updated. Reload the page."). Everything else is the game's own controls. The app remembers its window size and keeps its own settings, so set your name and sensitivity once there.
 
@@ -104,7 +104,10 @@ npm install
 npm start                                  # the app, on the live lobby
 npm start -- --url=http://localhost:3000   # on a local server
 npm run dist                               # dist/Duty-Shooter-Setup.exe
+npm run publish                            # puts it on the Arcade
 ```
+
+`config.json` remembers the lobby's address; on a fresh checkout, give it once: `DUTY_URL=https://... npm start`. Game releases reach the app by themselves, so a new installer is needed only after a change in `desktop/`.
 
 ## Controls
 

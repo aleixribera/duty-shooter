@@ -157,10 +157,13 @@ To change the player cap or set a passphrase, edit `.env` and run `docker compos
 
 Until v2.223.4 a workflow published the client alone to GitHub Pages for offline practice. The game is now hosted only on the home server, so that copy is gone. The client still builds without a server (its main menu then hides Play Online and links to `LOBBY_URL` if set), but nothing publishes that build.
 
-The `LOBBY_URL` repository variable (Settings → Secrets and variables → Actions → Variables) is still the address the desktop app opens, so it is never committed. It may be the arcade portal, which names the game's own address at `/api/live`:
+The address the desktop app opens is never committed: `DUTY_URL` gives it once and `desktop/config.json`, which git ignores, remembers it. It may be the Arcade, which names the game's own address at `/api/live`. Build the installer and put it on the Arcade (`/downloads/Duty-Shooter-Setup.exe`) after a change in `desktop/`, on Windows:
 
 ```bash
-gh variable set LOBBY_URL --body 'https://<machine>.<tailnet>.ts.net/'
+cd desktop
+npm ci
+DUTY_URL='https://<machine>.<tailnet>.ts.net/' npm run dist
+npm run publish
 ```
 
 ## Operating

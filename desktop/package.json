@@ -10,6 +10,7 @@
   "scripts": {
     "start": "node scripts/bake-url.mjs && electron .",
     "dist": "node scripts/dist.mjs",
+    "publish": "node scripts/publish.mjs",
     "test": "node --test",
     "smoke": "node scripts/smoke.mjs"
   },
