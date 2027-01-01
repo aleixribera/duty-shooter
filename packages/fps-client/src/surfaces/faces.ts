@@ -131,6 +131,16 @@ export function surfaceFaces(solids: readonly Solid[], spec: SurfaceSpec): Face[
     return inside ?? look.side;
   };
   const below = (origin: Vec3, u: Vec3, v: Vec3) => Math.max(origin[1], origin[1] + u[1], origin[1] + v[1], origin[1] + u[1] + v[1]) <= 0.0005;
+  // A vertical wall below y = 0 (like Station Nine's cable trench lining) is visible whenever a solid floor sits
+  // directly beneath the space in front of it; an outer ground-slab skirt facing into empty void has none and stays culled.
+  const floorBelow = (origin: Vec3, u: Vec3, v: Vec3, normal: Vec3) => {
+    const mid = add(add(origin, add(scale(u, 0.5), scale(v, 0.5))), scale(normal, 0.15));
+    const near = world.bullets.inRect(mid[0] - 0.05, mid[2] - 0.05, mid[0] + 0.05, mid[2] + 0.05);
+    return near.some((n) => {
+      const s = opaque[n]!.s;
+      return s.max[1] < mid[1] + 0.05 && mid[0] >= s.min[0] - 0.05 && mid[0] <= s.max[0] + 0.05 && mid[2] >= s.min[2] - 0.05 && mid[2] <= s.max[2] + 0.05;
+    });
+  };
 
   const out: Face[] = [];
   const modelled = new Set(spec.modelled ?? []);
@@ -138,7 +148,7 @@ export function surfaceFaces(solids: readonly Solid[], spec: SurfaceSpec): Face[
     if (modelled.has(index)) return;
     const frame = solidFrame(s);
     for (const f of frameFaces(frame)) {
-      if (below(f.origin, f.u, f.v) && f.normal[1] < 0.7) continue;
+      if (below(f.origin, f.u, f.v) && (f.normal[1] < -0.7 || (f.normal[1] < 0.7 && !floorBelow(f.origin, f.u, f.v, f.normal)))) continue;
       if (covered(index, f.origin, f.u, f.v, f.normal)) continue;
       out.push({ ...f, finish: finishOf(spec.looks[index] ?? null, defaultFinishKey(s.material), frame, f), solid: index, decoration: -1 });
     }

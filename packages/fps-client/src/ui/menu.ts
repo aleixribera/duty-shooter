@@ -317,6 +317,18 @@ html.ds-touch .ds-keys .touch-list { display: grid; }
   .ds-pause .ds-item { min-height: 48px; }
   .ds-keys { align-self: start; padding: 12px 14px; }
   .ds-keys dl { grid-template-columns: max-content 1fr max-content 1fr; }
+  /* Loadout on a landscape phone: keep the slots beside the 3D gun instead of letting the gun consume 100% of the height. */
+  .ds-lo-cols { grid-template-columns: minmax(0, 1fr) minmax(240px, 310px); gap: 16px; }
+  .ds-lo-cols > section:last-child { display: block; }
+  .ds-lo-cols .ds-stage { order: 0; aspect-ratio: auto; height: 132px; margin-bottom: 8px; }
+  .ds-lo-cols .ds-kit { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .ds-lo-cols .ds-mode { padding: 8px 10px; }
+  .ds-lo-cols .ds-box { padding: 12px 14px; }
+}
+/* Narrow portrait phones: keep Loadout, Profile, Settings, Quit on a single clean row without an orphan wrapped button. */
+@media (max-width: 440px) {
+  .ds-more { margin-left: 0; gap: 2px 0; }
+  .ds-more button { padding: 0 9px; font-size: 17px; }
 }
 /* An upright phone: the tabs wrap onto rows; a strip that scrolls sideways hid the last ones with no sign of them. */
 /* A phone: the stock tile gives room to the two names, set in the small size (COMPENSATOR is the longest word). */

@@ -110,6 +110,14 @@ const CSS = `
   .ds-lobby .maps button { height: 96px; }
   .ds-lobby footer .ds-btn:not(.big) { flex: 1; min-width: 0; padding: 0 10px; }
 }
+/* A phone on its side: keep all three maps on one compact row so Mode and Sides show without scrolling past stacked map cards. */
+@media (max-height: 520px) and (min-width: 641px) {
+  .ds-lobby .body { gap: 16px; }
+  .ds-lobby .match, .ds-lobby .picks { gap: 10px; }
+  .ds-lobby .maps { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .ds-lobby .maps button { height: 74px; }
+  .ds-lobby .picks .ds-seg button { min-height: 38px; }
+}
 `;
 
 /** A map the lobby can show: its name and, where there is one, a picture of it. */

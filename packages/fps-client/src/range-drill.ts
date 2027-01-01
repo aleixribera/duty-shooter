@@ -28,10 +28,10 @@ export interface DrillBox {
   readonly max: Vec3;
 }
 
-/** Shootable Backlit start plate suspended in front of the firing line (visible immediately from rangeSpawn). */
+/** Shootable Backlit start plate beside the firing lane (visible and shootable from rangeSpawn without blocking the 25 m / 50 m dummies). */
 export const DRILL_START_PLATE: DrillBox = {
-  min: [-47.05, 1.48, -7.28],
-  max: [-45.55, 2.12, -7.12],
+  min: [-44.95, 1.55, -9.28],
+  max: [-43.45, 2.19, -9.12],
 };
 
 export interface DrillTargetSpec {

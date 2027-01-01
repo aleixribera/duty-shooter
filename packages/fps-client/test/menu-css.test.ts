@@ -42,4 +42,9 @@ describe('Backlit loadout tiles and details card', () => {
   it('keep no hardcoded navy box background in MENU_CSS', () => {
     expect(MENU_CSS).not.toContain('rgb(18 22 29');
   });
+
+  it('keeps the Loadout screen two-column beside its 3D stage on landscape phones', () => {
+    expect(props('.ds-lo-cols')).toContain('grid-template-columns');
+    expect(props('.ds-lo-cols .ds-stage')).toContain('height');
+  });
 });

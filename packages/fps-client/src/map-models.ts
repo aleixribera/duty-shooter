@@ -105,6 +105,15 @@ export function depthFirst(model: Mesh): Mesh {
   return twin;
 }
 
+/** Only attach an early-Z depth prepass twin when a merged mesh carries enough triangles to pay back its extra draw call. */
+export const DEPTH_FIRST_MIN_INDICES = 540;
+
+/** Whether `geometry` has enough triangles for a `depthFirst` prepass twin to save more fragment work than its draw call costs. */
+export function shouldUseDepthFirst(geometry: BufferGeometry): boolean {
+  const count = geometry.index ? geometry.index.count : geometry.getAttribute('position')?.count ?? 0;
+  return count >= DEPTH_FIRST_MIN_INDICES;
+}
+
 /** A twin from `depthFirst`: its geometry is its mesh's and its material is shared by every world, so freeing a world leaves both alone. */
 export function isDepthTwin(o: Object3D): boolean {
   return o instanceof Mesh && o.material === depthOnly;
@@ -139,7 +148,7 @@ function placementMatrix(p: ModelPlacement): Matrix4 {
  * Everything casts and takes shadows like the static surfaces, and the lit
  * finishes put their depth down first (see `depthFirst`).
  */
-export async function loadMapModels(models: MapModels, finishes: Readonly<Record<string, Finish>>): Promise<Group> {
+export async function loadMapModels(models: MapModels, finishes: Readonly<Record<string, Finish>>, cellSize = CELL): Promise<Group> {
   const { scene } = await new GLTFLoader().loadAsync(models.url);
   scene.updateMatrixWorld(true);
   const shared = finishMaterial();
@@ -185,7 +194,7 @@ export async function loadMapModels(models: MapModels, finishes: Readonly<Record
     });
     for (const placement of placements) {
       const matrix = placementMatrix(placement);
-      const cell = `${Math.floor(placement.position[0] / CELL)},${Math.floor(placement.position[2] / CELL)}`;
+      const cell = `${Math.floor(placement.position[0] / cellSize)},${Math.floor(placement.position[2] / cellSize)}`;
       for (const part of parts) {
         const key = `${cell} ${part.material.uuid}`;
         const batch = batches.get(key) ?? { material: part.material, geometries: [] };
@@ -203,7 +212,7 @@ export async function loadMapModels(models: MapModels, finishes: Readonly<Record
       mesh.receiveShadow = true;
       mesh.matrixAutoUpdate = false;
       mesh.updateMatrix();
-      if (material === shared) mesh.add(depthFirst(mesh));
+      if (material === shared && shouldUseDepthFirst(geometry)) mesh.add(depthFirst(mesh));
       out.add(mesh);
     }
     if (merged && geometries.length > 1) for (const g of geometries) g.dispose();

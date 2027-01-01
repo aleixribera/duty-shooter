@@ -105,17 +105,19 @@ const SHAFT_STRENGTH = 0.55;
  * Only the sun and what's round it are bright enough to count, so the picture
  * alone says what is sky.
  */
-function shafts(image: TextureNode, sun: Node<'vec2'>): Node<'float'> {
+function shafts(image: TextureNode, sun: Node<'vec2'>, sunAhead: Node<'float'>): Node<'float'> {
   return Fn(() => {
     const total = float(0).toVar();
-    const step_ = sun.sub(screenUV).mul(SHAFT_REACH / SHAFT_STEPS);
-    const at = screenUV.toVar();
-    const weight = float(1).toVar();
-    Loop(SHAFT_STEPS, () => {
-      const bright = smoothstep(float(2.5), float(7), dot(image.sample(at).level(float(0)).rgb, vec3(0.3, 0.5, 0.2)));
-      total.addAssign(bright.mul(weight));
-      weight.mulAssign(0.9);
-      at.addAssign(step_);
+    If(sunAhead.greaterThan(0.001), () => {
+      const step_ = sun.sub(screenUV).mul(SHAFT_REACH / SHAFT_STEPS);
+      const at = screenUV.toVar();
+      const weight = float(1).toVar();
+      Loop(SHAFT_STEPS, () => {
+        const bright = smoothstep(float(2.5), float(7), dot(image.sample(at).level(float(0)).rgb, vec3(0.3, 0.5, 0.2)));
+        total.addAssign(bright.mul(weight));
+        weight.mulAssign(0.9);
+        at.addAssign(step_);
+      });
     });
     return total.div(SHAFT_STEPS * 0.65);
   })() as unknown as Node<'float'>;
@@ -327,7 +329,7 @@ export class GamePipeline {
       { scene: view, camera: viewCamera, pass: viewPass, depth: VIEW_DEPTH, samples: viewSamples, unjittered: null },
     ];
     const vm = viewPass.getTextureNode('output');
-    const beams = rtt(clamp(shafts(image, this.#sun as never), float(0), float(1.6)) as never, SHAFT_SIZE[0], SHAFT_SIZE[1], { type: HalfFloatType });
+    const beams = rtt(clamp(shafts(image, this.#sun as never, this.#sunAhead as never), float(0), float(1.6)) as never, SHAFT_SIZE[0], SHAFT_SIZE[1], { type: HalfFloatType });
     this.#owned.push(beams);
     const shaft = sunColor.mul((beams as unknown as { r: Node<'float'> }).r).mul(this.#sunAhead).mul(SHAFT_STRENGTH);
     const finish = (scene: Node<'vec3'>): Node<'vec4'> => {

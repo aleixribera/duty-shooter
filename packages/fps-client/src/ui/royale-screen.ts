@@ -102,6 +102,18 @@ const CSS = `
   .ds-royale footer .note { display: none; }
   .ds-royale footer .ds-btn:not(.big) { flex: 1; min-width: 0; padding: 0 10px; }
 }
+/* A phone on its side: keep the mode/squad pickers beside the status, name field and squad slots so nothing clips above the footer. */
+@media (max-height: 520px) and (min-width: 641px) {
+  .ds-royale .body { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px 20px; align-items: start; }
+  .ds-royale .body > .controls, .ds-royale .body > aside { display: grid; gap: 12px; align-content: start; }
+  .ds-royale .conn, .ds-royale .sec-squad, .ds-royale .sec-others, .ds-royale .last, .ds-royale .sec-size, .ds-royale .sec-source, .ds-royale .island { order: 0; }
+  .ds-royale .ds-seg button { min-height: 40px; font-size: var(--ds-type-small); }
+  .ds-royale .slot { min-height: 60px; padding: 8px 10px; }
+  .ds-royale .why { margin-top: 4px; }
+  .ds-royale .island .pic { display: none; }
+  .ds-royale .conn { margin-top: 0; gap: 8px; }
+  .ds-royale .ds-field input { height: 40px; }
+}
 `;
 
 /** Where a Battle Royale is played: the server, or 59 bots on this machine (ticket 15). */

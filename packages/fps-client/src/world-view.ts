@@ -44,7 +44,7 @@ import { canvasToDataTexture, makeCpuCanvas } from './canvas-texture';
 import { hasDistanceDetail } from './detail';
 import { PICTURE, keeps, type QualityProfile } from './quality';
 import { Train } from './train';
-import { depthFirst, isDepthTwin, loadMapModels } from './map-models';
+import { depthFirst, isDepthTwin, loadMapModels, shouldUseDepthFirst } from './map-models';
 import { cloudySky } from './surface-sky';
 import { sunShadowFilter } from './sun-shadow';
 import { tilesLoaded } from './surface-tiles';
@@ -309,6 +309,38 @@ function surfaceGeometries(
     out.set(finish, g);
   }
   return out;
+}
+
+/** Whether a static surface geometry lies flush on the ground (road lines, thresholds, hazard strips) and can skip casting shadows. */
+export function isGroundFlushGeometry(geometry: BufferGeometry): boolean {
+  if (!geometry.boundingBox) geometry.computeBoundingBox();
+  const bb = geometry.boundingBox;
+  return bb !== null && bb.max.y <= 0.06 && bb.min.y >= -0.02;
+}
+
+/** One contiguous slice of a merged breakable-glass index buffer owned by a single window pane. */
+export interface GlassIndexSlice {
+  readonly attr: BufferAttribute;
+  readonly array: Uint32Array;
+  readonly start: number;
+  readonly count: number;
+  readonly saved: Uint32Array;
+}
+
+/** Zeroes a breakable-glass slice in its merged index buffer (degenerate triangles discarded in hardware). */
+export function hideGlassSlices(slices: readonly GlassIndexSlice[]): void {
+  for (const s of slices) {
+    s.array.fill(0, s.start, s.start + s.count);
+    s.attr.needsUpdate = true;
+  }
+}
+
+/** Restores a breakable-glass slice in its merged index buffer. */
+export function showGlassSlices(slices: readonly GlassIndexSlice[]): void {
+  for (const s of slices) {
+    s.array.set(s.saved, s.start);
+    s.attr.needsUpdate = true;
+  }
 }
 
 const _sunZ = new Vector3();
@@ -669,7 +701,7 @@ export class WorldView {
   readonly #plants: PlantsView | null = null;
   /** Props (mannequin heads), drawn on their own so a shot can knock one off. */
   readonly #props = new Map<string, Mesh>();
-  readonly #glassMeshes = new Map<string, Mesh[]>();
+  readonly #glassSlices = new Map<string, GlassIndexSlice[]>();
   readonly #brokenGlass = new Set<string>();
   /** Standard materials already switched to probe lighting. */
   readonly #lit = new WeakSet<object>();
@@ -711,18 +743,19 @@ export class WorldView {
       if (!m) materials.set(key, (m = surfaceMaterial(layout.finishes[key]!, baked, { creases: true })));
       return m;
     };
-    const meshes = (geometries: Map<string, BufferGeometry>, castShadow: boolean) =>
+    const meshes = (geometries: Map<string, BufferGeometry>, castShadow: boolean, allowDepthFirst = true) =>
       [...geometries].map(([key, geometry]) => {
         const mesh = new Mesh(geometry, materialOf(key));
         // Everything near casts into the realtime shadow map: near the player it lights static surfaces more crisply than the bake, and it keeps the sun off soldiers indoors.
-        mesh.castShadow = castShadow;
+        // Ground-flush markings (road lines, sand drifts, thresholds, hazard strips) sit at y ≈ 0 and never cast visible shadows.
+        mesh.castShadow = castShadow && !isGroundFlushGeometry(geometry);
         mesh.receiveShadow = true;
         mesh.matrixAutoUpdate = false;
         mesh.updateMatrix();
         // One mesh per finish across the map draws in no useful order: its depth goes down first, so walls light only what shows.
-        // Glass is see-through and a lamp's glow costs nothing to draw twice.
+        // Glass is see-through, a lamp's glow costs nothing to draw twice, and tiny trim finishes cost more in draw calls than they save in overdraw.
         const family = layout.finishes[key]!.family;
-        if (family !== 'glass' && family !== 'lamp') mesh.add(depthFirst(mesh));
+        if (allowDepthFirst && family !== 'glass' && family !== 'lamp' && shouldUseDepthFirst(geometry)) mesh.add(depthFirst(mesh));
         return mesh;
       });
     this.#root.matrixAutoUpdate = false;
@@ -759,12 +792,43 @@ export class WorldView {
       );
       this.#root.add(this.#surfaceBlocks.root);
     } else this.#root.add(...meshes(surfaceGeometries(layout, content.solids, null, open, creases, glassFaceSet), true));
-    // Each breakable glass pane (+ its inner sash bars) gets its own lightweight mesh sharing the existing surface
-    // materials (zero new shaders), so `mesh.visible = false` hides it cleanly on both WebGPU and WebGL2.
-    for (const [gid, faceIndices] of facesByGlass) {
-      const built = meshes(surfaceGeometries(layout, content.solids, faceIndices, open, creases, null), false);
-      this.#glassMeshes.set(gid, built);
-      this.#root.add(...built);
+    // Batch all breakable glass panes (and their inner sash bars) into one merged mesh per finish across the map
+    // (2–3 draw calls total instead of 60–120 per-window meshes + depth twins). Breaking a pane zeroes its index slice
+    // in place, which hides it cleanly on both WebGPU and WebGL2 with zero extra shaders or draw calls.
+    if (facesByGlass.size > 0) {
+      const orderedGlassFaces: number[] = [];
+      const faceRangesByGid = new Map<string, Map<string, { start: number; count: number }>>();
+      const finishCounts = new Map<string, number>();
+      for (const [gid, faceIndices] of facesByGlass) {
+        const perFinish = new Map<string, number[]>();
+        for (const fi of faceIndices) {
+          const fin = layout.faces[fi]!.finish;
+          const list = perFinish.get(fin) ?? [];
+          list.push(fi);
+          perFinish.set(fin, list);
+        }
+        const ranges = new Map<string, { start: number; count: number }>();
+        for (const [fin, list] of perFinish) {
+          const prevFaces = finishCounts.get(fin) ?? 0;
+          ranges.set(fin, { start: prevFaces * 6, count: list.length * 6 });
+          finishCounts.set(fin, prevFaces + list.length);
+          for (const fi of list) orderedGlassFaces.push(fi);
+        }
+        faceRangesByGid.set(gid, ranges);
+      }
+      const glassGeos = surfaceGeometries(layout, content.solids, orderedGlassFaces, open, creases, null);
+      for (const [gid, ranges] of faceRangesByGid) {
+        const slices: GlassIndexSlice[] = [];
+        for (const [fin, range] of ranges) {
+          const geo = glassGeos.get(fin);
+          const idxAttr = geo?.getIndex();
+          if (!geo || !(idxAttr instanceof BufferAttribute) || !(idxAttr.array instanceof Uint32Array)) continue;
+          const saved = idxAttr.array.slice(range.start, range.start + range.count);
+          slices.push({ attr: idxAttr, array: idxAttr.array, start: range.start, count: range.count, saved });
+        }
+        if (slices.length > 0) this.#glassSlices.set(gid, slices);
+      }
+      this.#root.add(...meshes(glassGeos, false, false));
     }
     if (content.horizon) {
       const finish = layout.finishes[content.horizon.ground];
@@ -794,7 +858,8 @@ export class WorldView {
       this.#root.add(this.terrain.root);
     }
     if (content.models) {
-      this.modelsIn = loadMapModels(content.models, layout.finishes).then(
+      // Compact arenas split props into 48 m cells so frustum culling skips off-screen props; wide terrain maps keep 160 m cells.
+      this.modelsIn = loadMapModels(content.models, layout.finishes, content.terrain ? 160 : 48).then(
         (group) => {
           this.#lightObject(group);
           this.#root.add(group);
@@ -1032,10 +1097,10 @@ export class WorldView {
   /** Hides a shattered breakable glass pane immediately on both WebGPU and WebGL2. */
   breakGlass(id: string): boolean {
     if (this.#brokenGlass.has(id)) return false;
-    const list = this.#glassMeshes.get(id);
-    if (!list) return false;
+    const slices = this.#glassSlices.get(id);
+    if (!slices) return false;
     this.#brokenGlass.add(id);
-    for (const mesh of list) mesh.visible = false;
+    hideGlassSlices(slices);
     return true;
   }
 
@@ -1054,10 +1119,10 @@ export class WorldView {
   }
 
   #restoreGlassOne(id: string): void {
-    const list = this.#glassMeshes.get(id);
+    const slices = this.#glassSlices.get(id);
     this.#brokenGlass.delete(id);
-    if (!list) return;
-    for (const mesh of list) mesh.visible = true;
+    if (!slices) return;
+    showGlassSlices(slices);
   }
 
   /**

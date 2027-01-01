@@ -18,6 +18,24 @@ describe('surface faces', () => {
     expect(of(2).some((f) => f.normal[0] === -1)).toBe(false);
   });
 
+  it('keeps sunken trench inner walls below y = 0 while still culling outer underground slab faces and undersides', () => {
+    // A 1 m-deep cable trench (like Station Nine): north/south lining walls [-1.5..0] flanking a bed [-1.5..-1.0].
+    const north = box({ min: [-4, -1.5, -2.25], max: [4, 0, -2], material: 'concrete' });
+    const south = box({ min: [-4, -1.5, 2], max: [4, 0, 2.25], material: 'concrete' });
+    const bed = box({ min: [-4, -1.5, -2], max: [4, -1, 2], material: 'concrete' });
+    const { faces } = layoutSurfaces([north, south, bed], spec());
+    const of = (solid: number) => faces.filter((f) => f.solid === solid);
+    // North lining keeps its top (+Y) and its inner trench wall (+Z); its outer (-Z) and bottom (-Y) stay culled.
+    expect(of(0).some((f) => f.normal[2] === 1)).toBe(true);
+    expect(of(0).some((f) => f.normal[2] === -1)).toBe(false);
+    expect(of(0).some((f) => f.normal[1] === -1)).toBe(false);
+    // South lining keeps its inner trench wall (-Z) and culls its outer (+Z) and bottom (-Y).
+    expect(of(1).some((f) => f.normal[2] === -1)).toBe(true);
+    expect(of(1).some((f) => f.normal[2] === 1)).toBe(false);
+    // The trench bed keeps only its top (+Y).
+    expect(of(2).map((f) => f.normal)).toEqual([[0, 1, 0]]);
+  });
+
   it('wears the look: sides, tops, and the inside finish facing into an indoor zone', () => {
     const wall = box({ min: [0, 0, 0], max: [0.2, 3, 4], material: 'plaster' });
     const finishes = { siding: { family: 'siding', color: 0x6f8fa8 }, wallpaper: { family: 'plaster', color: 0xe8dcc0 }, cap: { family: 'paint', color: 0xffffff } } as const;
