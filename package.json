@@ -23,7 +23,7 @@
     "test:client": "vitest run --project fast packages/fps-client",
     "test:range": "vitest run --project fast apps/range",
     "test:server": "vitest run --project fast apps/server",
-    "typecheck": "npm run typecheck --workspaces --if-present",
+    "typecheck": "node tools/typecheck.mjs",
     "bench": "node apps/range/scripts/bench.mjs",
     "spots": "node apps/range/scripts/spots.mjs",
     "bot-runs": "node apps/range/scripts/bot-runs.mjs",
