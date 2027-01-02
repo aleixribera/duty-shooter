@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, globSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, globSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Reporter, TestModule, TestSpecification, Vitest } from 'vitest/node';
@@ -247,16 +247,38 @@ export function testKeys(files: readonly string[]): Map<string, string> {
   return keys;
 }
 
-/** The files under packages/, apps/ and tools/ as they stand (all, or only those that aren't code): git's record of the committed ones, and the contents of those changed or new. */
+/** The files under packages/, apps/ and tools/ as they stand (all, or only those that aren't code): git's record of the committed ones, and the contents of those changed or new. Falls back to walking the tree directly when .git is absent (e.g. under remote-test). */
 function treeHash(code: boolean): string {
-  const git = (...args: string[]) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 << 20 });
   const kept = (file: string) => code || !CODE.test(file);
   const hash = createHash('sha256');
-  for (const line of git('ls-files', '-s', '--', 'packages', 'apps', 'tools').split('\n')) if (kept(line)) hash.update(line);
-  const changed = git('ls-files', '-m', '-o', '--exclude-standard', '--', 'packages', 'apps', 'tools').split('\n').filter((f) => f && kept(f)).sort();
-  for (const file of changed) {
-    hash.update(file);
-    if (existsSync(join(ROOT, file))) hash.update(readFileSync(join(ROOT, file)));
+  if (existsSync(join(ROOT, '.git'))) {
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 << 20 });
+    for (const line of git('ls-files', '-s', '--', 'packages', 'apps', 'tools').split('\n')) if (kept(line)) hash.update(line);
+    const changed = git('ls-files', '-m', '-o', '--exclude-standard', '--', 'packages', 'apps', 'tools').split('\n').filter((f) => f && kept(f)).sort();
+    for (const file of changed) {
+      hash.update(file);
+      if (existsSync(join(ROOT, file))) hash.update(readFileSync(join(ROOT, file)));
+    }
+    return hash.digest('hex');
+  }
+  const skip = new Set(['node_modules', 'dist', 'build', '.scratch', '.git', '.remote-test', '.remote-venv']);
+  const files: string[] = [];
+  const walk = (dir: string) => {
+    if (!existsSync(dir)) return;
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (skip.has(entry.name)) continue;
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile() && kept(entry.name)) files.push(full);
+    }
+  };
+  for (const top of ['packages', 'apps', 'tools']) walk(join(ROOT, top));
+  files.sort((a, b) => byName(posix(a), posix(b)));
+  for (const file of files) {
+    // Hash path + size + mtime instead of reading ~580 MB of binary models/audio on every check;
+    // code files are already hashed by content in each test's closure, and remote-test preserves mtime/size on changes.
+    const st = statSync(file);
+    hash.update(`${posix(file)}\0${st.size}\0${Math.trunc(st.mtimeMs)}\n`);
   }
   return hash.digest('hex');
 }
