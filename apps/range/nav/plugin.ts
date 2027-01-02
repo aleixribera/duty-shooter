@@ -1,7 +1,11 @@
-import { dirname, join, resolve } from 'node:path';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import type { Plugin } from 'vite';
+import { sourcesOf } from '../../../vitest.passed.ts';
 
 /**
  * Generates a large map's nav at build time and ships it as `nav/<map>.nav`,
@@ -10,9 +14,15 @@ import type { Plugin } from 'vite';
  * so a map edit shows on reload and every other reload is instant (a build
  * takes minutes on a busy PC). It builds in a worker thread, so the dev
  * server keeps answering meanwhile.
+ *
+ * Shares the narrow source-hash cache (`node_modules/.cache/duty-nav`) with
+ * `test/support/island-nav.ts`: edits to unrelated `fps-core` files (weapons,
+ * modes, netcode, HUD) no longer invalidate the build's nav, and a cache hit
+ * reads directly from disk without spawning a worker or Vite's module runner.
  */
 
 const here = dirname(fileURLToPath(import.meta.url));
+const REPO = join(here, '../../..');
 const JOB = join(here, '../src/map/zero-island-nav.ts');
 const WORKER = join(here, 'worker.mjs');
 const FILE = 'nav/zero-island.nav';
@@ -23,12 +33,30 @@ const key = (root: string, file: string) => {
   return process.platform === 'win32' ? path.toLowerCase() : path;
 };
 
-function generate(root: string): Promise<{ bytes: Uint8Array; sources: string[] }> {
+/** Narrow import closure & hash matching `sourcesHash([JOB])` in `test/support/island-nav.ts`. */
+function navSources(): { sources: string[]; hash: string } {
+  const sources = sourcesOf([JOB], !process.env.CI);
+  const hash = createHash('sha256').update(process.versions.v8);
+  for (const file of sources) {
+    hash.update(relative(REPO, file).replaceAll('\\', '/')).update(readFileSync(file));
+  }
+  return { sources, hash: hash.digest('hex').slice(0, 16) };
+}
+
+async function generate(root: string): Promise<{ bytes: Uint8Array; sources: string[] }> {
+  const { sources, hash } = navSources();
+  const cacheDir = join(root, 'node_modules/.cache/duty-nav');
+  const cached = join(cacheDir, `${hash}.nav`);
+  if (existsSync(cached)) {
+    return { bytes: new Uint8Array(await readFile(cached)), sources };
+  }
   return new Promise((done, fail) => {
-    const worker = new Worker(WORKER, { workerData: { job: JOB, root } });
-    worker.once('message', (m: { bytes: Uint8Array; dependencies: string[] }) => done({ bytes: m.bytes, sources: [JOB, ...m.dependencies].map((f) => resolve(root, f)) }));
+    const worker = new Worker(WORKER, { workerData: { job: JOB, root, cacheDir, hash } });
+    worker.once('message', (m: { bytes: Uint8Array }) => done({ bytes: m.bytes, sources }));
     worker.once('error', fail);
-    worker.once('exit', (code) => fail(new Error(`nav worker exited with ${code}`)));
+    worker.once('exit', (code) => {
+      if (code !== 0) fail(new Error(`nav worker exited with ${code}`));
+    });
   });
 }
 
